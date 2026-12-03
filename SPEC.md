@@ -135,17 +135,36 @@ draw estimate, and a behaviour model (what it does when its nets change).
   PNG, parts list, code files, project JSON) to take to the real bench;
   import a pack back.
 
-## AI agent (home stack)
+## AI agent (home stack) — it drives the bench and teaches (Jon, 2026-12-03)
 
-- Hermes-backed chat docked in the app; every turn includes the live project
-  graph (board, parts, wires, validation results, current code) so the agent
-  answers about *this* circuit, not circuits in general.
-- Guide mode: step-by-step build walkthroughs that check the bench state as
-  Jon completes each step.
-- The agent may *propose* wiring or code changes; Jon applies them with one
-  tap (shown as a diff/highlight first). The agent never silently rewires.
-- Code help: explain, debug from console/Serial output, and generate
-  Arduino or MicroPython code targeting the exact parts on the bench.
+The agent is not a chatbot bolted onto the bench; it has hands and eyes on
+the bench and leads the experience so it can *teach*:
+
+- **Eyes / counting:** the agent reads the live project graph (board, parts,
+  wires, validation results, current code) and can count and inventory
+  what's actually in place — "you have 3 of the 5 parts placed; the DHT22
+  and the pull-up resistor are still in the bin." Every answer is about
+  *this* circuit, not circuits in general.
+- **Hands:** the agent can act on the bench through tools — place a part,
+  connect or remove a wire, set a pin, run/stop the code, set an
+  environment value. Jon can say "wire it up for me" and watch it happen.
+- **Highlighting:** the agent can highlight exact pins/nets on the bench —
+  "this wire goes from GPIO 21 to the OLED's SDA" — pulsing the two pins and
+  tracing a ghost of the wire to add, so Jon can follow along or place it
+  himself.
+- **Teach mode (the default way it drives):** the agent leads a build step
+  by step — explains what the next step is and *why*, highlights where the
+  wire/part goes, then either lets Jon do it (and verifies against the live
+  bench state before moving on) or does it for him when asked. It checks
+  understanding as it goes, answers questions mid-step, and uses the
+  validation engine's findings as teaching moments.
+- **Nothing is silent:** every agent action on the bench is animated,
+  announced in plain language ("Connected GPIO 21 → OLED SDA"), and
+  undoable. It acts openly, never behind Jon's back — that's what makes it
+  a teacher instead of a magic trick.
+- Hermes-backed (home stack); code help: explain, debug from
+  console/Serial output, and generate Arduino or MicroPython code targeting
+  the exact parts on the bench.
 
 ## Phases
 
