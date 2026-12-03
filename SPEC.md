@@ -57,16 +57,19 @@ joining pins, every part reacts to its nets. Two real runtimes drive the bus:
   read the simulated environment). `print()` goes to the app console. The
   user's actual Python executes — loops, functions, classes, exceptions and
   all.
-- **Arduino C++ — runs on the home stack.** No phone can emulate an ESP32
-  chip or host a full Arduino core, so sketches compile on Athena against
+- **Arduino C++ — runs on the home stack (built, Phase 3).** No phone can
+  emulate an ESP32 chip or host a full Arduino core, so sketches compile on
+  Athena (`100.67.98.121:8650`, Docker service `benchcore`) against
   **BenchCore**, a simulated Arduino API (Arduino.h core: pinMode,
-  digital/analog I/O, delay/millis, Serial; Wire/SPI; a growing set of
-  library shims). The user's actual C++ compiles with a real compiler and
-  executes as a process; pin states stream both ways over a WebSocket
-  protocol to the app, and Serial streams to the in-app monitor. The
-  language is 100% real; the *library surface* is the subset BenchCore
-  implements, and the app lists exactly which libraries are supported —
-  nothing is faked silently.
+  digital/analog I/O, delay/millis, Serial; Wire/SPI; plus 5 Adafruit/DHT
+  library shims — 8 catalog entries total from `GET /libraries`). The user's
+  actual C++ compiles with `g++` and executes as a sandboxed process; pin
+  states, I2C/SPI/NeoPixel traffic, sensor reads, and Serial I/O stream both
+  ways over WebSocket (`WS /session`) to the app's `HardwareBus`. The
+  language is 100% real; the *library surface* is the exact subset BenchCore
+  implements. Every sketch declares its libraries by name (one per line);
+  any undeclared or unsupported library fails loudly BEFORE compiling, naming
+  the library and listing what is supported — nothing is stubbed silently.
 
 Both runtimes see the same bench: flip an environment slider (temperature,
 distance, light, motion) and running code reacts; code drives an output pin
@@ -216,18 +219,118 @@ Android would refuse the update; bump `versionCode` and `versionName` each time.
 
 ## Phases
 
-- **Phase 1 (this build):** app scaffold (Kotlin/Compose, phone+tablet),
+- **Phase 1 (built):** app scaffold (Kotlin/Compose, phone+tablet),
   board library with pin-accurate data + board rendering, parts bin v1 set,
   workbench (place/drag/wire), live validation engine, project save/load.
-  Run buttons present but runtimes land in Phase 2 — the UI must say so
-  plainly where a runtime is not yet wired.
-- **Phase 2:** MicroPython on-device runtime + environment panel + console.
-- **Phase 3:** BenchCore service on Athena (compile + run + Serial/pin
-  streaming) + Arduino editor/monitor in app. A sketch declares its
-  libraries by name (one per line, like Wokwi's `libraries.txt`); an
-  unsupported library fails loudly, by name.
+- **Phase 2 (built):** MicroPython on-device runtime (native MicroPython
+  1.24.1) + environment panel + console + named part controls + run lock +
+  in-app updater + mm-scale bench geometry.
+- **Phase 3 (built, v0.3.0):** BenchCore service live on Athena
+  (`100.67.98.121:8650`, Docker container `benchcore`, `GET /health`,
+  `GET /libraries`, `WS /session`) + Arduino C++ editor (`sketch.ino`),
+  per-project `arduinoLibraries` declaration (one per line), shared console /
+  Serial monitor with live `serialIn` input, editable persisted BenchCore
+  address + reachability indicator, and both shipped Arduino demo sketches
+  (DevKitC Demo + Mosaico). Libraries-honesty rule enforced end-to-end:
+  the app shows BenchCore's live `/libraries` list (with built-in 8-entry
+  fallback) and any unsupported or undeclared `#include` fails loudly before
+  compiling — nothing is stubbed silently.
 - **Phase 4:** AI agent dock (Hermes) with project-graph context, guide
   mode, propose-and-apply; bench pack export/import.
+- **Phase 5 — Polish iteration (Jon, 2026-12-03):** a dedicated
+  look-&-feel pass AFTER the functional core is complete (Phases 3–4).
+  Owner: **Google Antigravity** (per the division of labor — UI/UX and
+  the visual models of boards and parts). Scope: realistic/nice visual
+  models for all boards and parts (replacing the functional shapes),
+  bench look & feel (surfaces, wires that look like wires, shadows/
+  depth), interaction feel (drag physics, snapping, animations,
+  transitions, sounds/haptics where tasteful), typography/spacing/
+  colour system across panels, selector + thumbnails upgraded to the
+  new models, phone + tablet both. **Hard constraint: presentation
+  only** — no behaviour, pin data, validation, bus, or runtime
+  changes; the functional tests must stay green unchanged. The
+  appearance/electrical separation (`data/Appearance.kt`,
+  ThumbnailSpec) is what makes this a reskin rather than a rewrite —
+  keep that separation intact through Phases 3–4. Do not pull this
+  phase forward unless Jon says so.
+- **Phase 6 — Advanced Build section (Jon, 2026-12-03):** after
+  Phase 5, an Advanced Build section where the AI builds out REAL
+  projects end-to-end in the app: it takes more parts, assembles a
+  whole project (places + wires every part, fully working), writes
+  the code AND runs it, and the finished project RENDERS on screen
+  behaving in real time — so Jon can test everything and verify it
+  all works in this app BEFORE wiring anything up physically. This
+  applies to all his projects, Fletcher first. Heavy work may
+  offload to the home stack (Athena/Nexus, the BenchCore pattern);
+  everything comes back to this app as the single verification
+  surface.
+  - This is the Phase 4 agent at project scale: whole-project
+    assembly (parts + wiring + code in either language + run), not
+    just single-bench guidance.
+  - Parts expansion for real projects (Fletcher arm is the reference
+    build): PCA9685 servo driver, MG996R + MG90S servos, VL53L5CX
+    ToF, APDS-9960 gesture, LD2410C mmWave, INMP441 mic, XIAO
+    ESP32-S3 Sense as a second board — **multi-board projects**
+    (Fletcher is two ESP32s: ESP32-S3 body + XIAO Sense eye),
+    dedicated servo power supplies/rails. Fletcher v1 arm: 5-DOF
+    (MG996R base/shoulder/elbow, MG90S wrist pitch + tool roll),
+    PCA9685 channels 0–4.
+  - Rendering beyond the bench: a project VIEW that renders the
+    finished project (e.g. the arm articulated — servo angles from
+    the running code drive a 2.5D/3D render in real time;
+    kinematics for articulated assemblies from PWM/servo channels),
+    so "does it work" is visible, not just pin states.
+  - The simulation loop is the REAL runtimes (Phase 2 MicroPython /
+    Phase 3 BenchCore) driving the render — no canned animations.
+  - Workflow (the point of the whole app, at project scale):
+    describe project → AI builds + wires + codes it in the app →
+    run the simulation, poke the sensors, watch the finished project
+    behave → fix in sim → only then build it physically. Jon's real
+    project library (Fletcher arm first) ships as loadable Advanced
+    Build projects/templates.
+  - Parked open questions for when Phase 6 is scoped: render
+    fidelity (2.5D vs full 3D), multi-board bus/sync model, how
+    physical accuracy (servo torque/load, power) is validated — the
+    electrical validation engine extends to project scale.
+  - **The advanced workflow (Jon, 2026-12-03)** — the end-to-end
+    pipeline Phase 6 exists to serve:
+    1. **Brainstorm** (outside/around the app): Jon talks with
+       Helios or Claude (chat/voice, home stack) to design the
+       project — what it does, parts, structure. Output: a project
+       brief/design handed into the app (bench-pack-style import is
+       the natural carrier — Phase 4's export/import grows into
+       project-brief import).
+    2. **Physical parts in SolidCraft:** Claude builds the project's
+       physical parts (enclosures, arm links, mounts, brackets) in
+       SolidCraft per Jon's standing SolidCraft-first rule (Claude
+       Code + SolidCraft MCP; printability gates unchanged — Kobra
+       S1, watertight/manifold, coupons). Those models are the SAME
+       models the app's Advanced Build project view renders → the
+       app needs a **model-import path** (STEP/STL from the
+       SolidCraft job folder / project repo) so the rendered project
+       is the actual designed geometry, with joint/pivot metadata
+       for articulated assemblies (Fletcher arm links pivot where
+       the real ones do).
+    3. **Come to life in the app:** the Advanced Build project
+       assembles electronics + the SolidCraft-modelled physical
+       parts in one project: AI wires everything, writes the code,
+       runs it on the real runtimes (heavy work offloaded to
+       Athena/Nexus), and the rendered project animates from the
+       running code — Jon tests the finished thing in simulation.
+    4. **The in-app AI stays throughout:** the Phase 4 agent is
+       present in Advanced Build the whole way — brainstorming
+       continues in-app; it explains what it built and why, teaches,
+       and adjusts the build on request ("move the sensor head
+       higher", "make it wave when it sees me") by changing
+       parts/wiring/code and re-running. The brainstorm doesn't end
+       when the build starts; the same conversation continues across
+       chat (Helios/Claude) and the in-app agent (Hermes), with the
+       project as the shared object.
+    5. Only after it verifies in the app does Jon print the
+       SolidCraft parts and wire the real electronics.
+    Continuity requirement: ONE project, shared across the brainstorm
+    chat, the SolidCraft job, and the app; the app is where it comes
+    to life and is verified.
 - **Parked (post-Phase-4, not a commitment):** a format for user-contributed
   custom parts and boards. Board variant attributes (e.g. PSRAM/flash size on
   the ESP32-S3 boards) as per-project overrides are a low-priority note.

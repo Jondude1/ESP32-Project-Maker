@@ -73,3 +73,36 @@ WebSocket pin/Serial streaming both ways) + Arduino editor/monitor in app +
 libraries-by-name with an honest supported list + both demos ported to sketches.
 Athena rules restated to builder: SSH/full access granted, NEVER restart the
 machine, elevation needs = blocker for Jon, service auto-starts in his user context.
+
+## 2026-12-03 — Jon device test v0.2.1, Galaxy Tab: "Much better" — ACCEPTED
+Mosaico spread out, pins span the full S3 board, touch display renders the
+live status view (Light 20% / Motion no / LEDs warm), NeoPixel strip lit,
+Checks as a proper right pane. Geometry iteration closed; Phase 3 proceeds.
+Also proven: the in-app updater path (v0.2.0 -> v0.2.1 arrived in-app).
+
+## 2026-12-03 — Jon roadmap addition: polish iteration after functional phases
+"And then iteration, making it look and feel better" — a dedicated look & feel
+stage (Phase 5) owned by Antigravity (UI/UX + visual models of boards/parts),
+presentation-only, functional tests stay green. Sequenced after Phase 3
+(BenchCore) and Phase 4 (AI teacher). Builder told to record it in SPEC.md.
+
+## 2026-12-03 — Jon roadmap addition: Phase 6 "Advanced Build" section (after Phase 5)
+Jon: an advanced build section with MORE parts where the AI builds out real
+projects (Fletcher robot arm as the reference), fully wired + working, rendered
+on screen, AI writes the code and runs it — a real-time simulation of the
+finished project he can test. For ALL his projects. Heavy work offloaded to
+Athena/Nexus; everything comes back to THIS app to verify before wiring
+anything physically. Recorded into SPEC via the builder: parts expansion
+(PCA9685, MG996R/MG90S, VL53L5CX, APDS-9960, LD2410C, INMP441, multi-board),
+project render (arm articulates from running code's servo angles), real
+runtimes only, Fletcher ships as a loadable Advanced Build project.
+
+## 2026-12-03 — Jon: the ADVANCED WORKFLOW (Phase 6 extension)
+Talk to Helios/Claude and brainstorm the project -> Claude builds the parts
+in SolidCraft -> see it come to life in this app -> in-app AI helps the whole
+way through. Pipeline recorded into SPEC Phase 6: brainstorm brief imports
+into the app; SolidCraft models (STEP/STL + joint/pivot metadata) are the
+same geometry the app's project view renders; AI wires + codes + runs it on
+the real runtimes; Phase 4 agent stays present in Advanced Build (the
+brainstorm continues in-app, adjustments by conversation); verify in app,
+THEN print parts and wire real hardware.

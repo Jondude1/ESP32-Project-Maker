@@ -13,14 +13,16 @@ import kotlinx.coroutines.flow.update
  * @param shims module name -> Python source (machine, utime, dht, ssd1306); installed into
  *   `sys.modules` by a bootstrap that runs before the user code in the same interpreter.
  */
-class NativeRunner(private val shims: () -> Map<String, String>) : MicroPythonRunner {
+class NativeRunner(
+    private val shims: () -> Map<String, String>,
+    private val _console: MutableStateFlow<List<String>> = MutableStateFlow(emptyList())
+) : MicroPythonRunner {
 
     override val engineLabel =
         "Real MicroPython 1.24.1 (native, running on this device) with a simulated machine module"
 
     private val _state = MutableStateFlow(RunState.IDLE)
     override val state: StateFlow<RunState> = _state.asStateFlow()
-    private val _console = MutableStateFlow<List<String>>(emptyList())
     override val console: StateFlow<List<String>> = _console.asStateFlow()
 
     @Volatile private var activeBus: HardwareBus? = null
@@ -95,11 +97,13 @@ class NativeRunner(private val shims: () -> Map<String, String>) : MicroPythonRu
 }
 
 /** Used if the native library cannot load: says so, never pretends to run code. */
-class UnavailableRunner(private val reason: String) : MicroPythonRunner {
+class UnavailableRunner(
+    private val reason: String,
+    private val _console: MutableStateFlow<List<String>> = MutableStateFlow(emptyList())
+) : MicroPythonRunner {
     override val engineLabel = "MicroPython runtime unavailable: $reason"
     private val _state = MutableStateFlow(RunState.IDLE)
     override val state: StateFlow<RunState> = _state.asStateFlow()
-    private val _console = MutableStateFlow<List<String>>(emptyList())
     override val console: StateFlow<List<String>> = _console.asStateFlow()
     override fun start(code: String) {
         _console.update { (it + "MicroPython runtime unavailable: $reason").takeLast(CONSOLE_CAP) }

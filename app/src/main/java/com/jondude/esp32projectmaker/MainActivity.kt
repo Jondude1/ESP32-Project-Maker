@@ -144,7 +144,7 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(end = 8.dp)
                 )
-                Text("ESP32 Project Maker — Phase 2 bench", style = MaterialTheme.typography.bodySmall)
+                Text("ESP32 Project Maker — Phase 3 bench", style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = { sheet = Sheet.PROJECTS }) { Text("Projects") }
             if (!tablet) {

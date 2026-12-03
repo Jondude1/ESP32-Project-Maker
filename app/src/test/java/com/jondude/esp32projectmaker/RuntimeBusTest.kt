@@ -238,5 +238,7 @@ class RuntimeBusTest {
         val old = """{"id":"x","name":"old","boardId":"esp32-devkitc-v4","parts":[],"wires":[]}"""
         val p = Json { ignoreUnknownKeys = true }.decodeFromString(Project.serializer(), old)
         assertEquals("", p.microPythonCode)
+        assertEquals("", p.arduinoCode)
+        assertEquals(emptyList<String>(), p.arduinoLibraries)
     }
 }

@@ -8,7 +8,8 @@
         android:allowBackup="true"
         android:label="ESP32 Project Maker"
         android:supportsRtl="true"
-        android:theme="@style/Theme.ESP32ProjectMaker">
+        android:theme="@style/Theme.ESP32ProjectMaker"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"

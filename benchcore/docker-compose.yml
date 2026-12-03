@@ -1,0 +1,10 @@
+services:
+  benchcore:
+    build: .
+    container_name: benchcore
+    restart: unless-stopped
+    ports:
+      - "8650:8650"
+    environment:
+      - BENCHCORE_PORT=8650
+      - BENCHCORE_MAX_RUN_SECONDS=600

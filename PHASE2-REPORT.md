@@ -375,4 +375,11 @@ Tiny parts get a footprint slightly larger than the bare body so their pin dots 
 | touch-display | 60 × 45 |
 
 ## Delivery (v0.2.1)
-(filled in after push)
+- **Commit:** remote `67440b7781ba32e6b46a7c8d2eaace73958f3a56` on `main` (parent = v0.2.0 remote commit `9287c0d`); local clone commit `4f53475`. 14 changed files pushed via `gh_push_tree.py`
+  (the clone was reset to `origin/main` first, so the helper's HEAD~1 parent exists remotely). Message: "v0.2.1: bench geometry fix — one mm-based scale (DP_PER_MM 10.5), dp/px placement bug fixed, both benches re-laid, stacked-part dragging".
+- **Tag:** `v0.2.1` → `67440b7` (created via the GitHub refs API with the same credential helper).
+- **Actions:** run **47183137044** (Release workflow, tag v0.2.1) — **completed / success**.
+- **Release:** https://github.com/Jondude1/ESP32-Project-Maker/releases/tag/v0.2.1 — asset `ESP32ProjectMaker-v0.2.1.apk` (17,685,018 bytes, uploaded), not draft/prerelease; `releases/latest` = v0.2.1.
+- **Remote-tree comparison:** remote tree of `67440b7` vs the 292-file pre-push snapshot (git blob SHA-1): **292/292 identical, 0 missing, 0 extra, not truncated.** Same exclusions as v0.2.0
+  (build dirs, working briefs incl. PHASE2-V021-BRIEF.md); the two `cpp/tools/*.sh` kept at 644 to match the remote.
+- Note: the pushed copy of this report shows this placeholder text; this workspace copy is the filled-in one.

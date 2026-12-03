@@ -151,6 +151,10 @@ data class Project(
     val wires: List<Wire> = emptyList(),
     /** MicroPython source for this bench. Defaults to empty so older saves still load. */
     val microPythonCode: String = "",
+    /** Arduino C++ sketch source (sketch.ino) for BenchCore. Defaults to empty so older saves still load. */
+    val arduinoCode: String = "",
+    /** Declared BenchCore library names (one per line in UI). Defaults to empty so older saves still load. */
+    val arduinoLibraries: List<String> = emptyList(),
     /** Bump-able layout generation of a shipped bench (0 = saved before the mm-scale rework); lets [migrateShippedLayout] re-lay old saves. */
     val layoutVersion: Int = 0
 )

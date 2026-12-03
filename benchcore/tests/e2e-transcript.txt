@@ -1,0 +1,87 @@
+=== BenchCore E2E Proof ===
+Target: http://100.67.98.121:8650 (proxy: yes (tailnet :3130))
+Timestamp (UTC): 2026-12-03T20:04:00Z
+
+--- Leg 1: GET /health ---
+HTTP 200 {"ok": true, "service": "benchcore", "version": "0.1.0", "compiler": "g++ (Debian 12.2.0-14+deb12u1) 12.2.0"}
+
+--- Leg 2: GET /libraries ---
+HTTP 200 libraries (8): Serial, Wire, SPI, Adafruit GFX Library, Adafruit SSD1306, Adafruit ST7735 and ST7789 Library, DHT sensor library, Adafruit NeoPixel
+
+--- Leg 3: Unsupported library rejection (WiFi.h) ---
+C->S: {"type": "run", "sketch": "<#include <WiFi.h> ...>", "libraries": []}
+S->C: {"type": "compile_error", "stage": "libraries", "message": "Unsupported library: #include <WiFi.h> is not available in BenchCore (single-file sketches only; nothing is stubbed silently). Supported libraries: Serial, Wire, SPI, Adafruit GFX Library, Adafruit SSD1306, Adafruit ST7735 and ST7789 Library, DHT sensor library, Adafruit NeoPixel."}
+
+--- Leg 4: Full E2E sketch (GPIO32 blink + DHT33 + PIR4 + SSD1306 0x3C + stop) ---
+C->S: {"type": "run", "libraries": ["Adafruit SSD1306", "DHT sensor library"], "sketch_bytes": 1155}
+S->C: {"type": "started", "maxRunSeconds": 600}
+S->C: {"type": "pinMode", "gpio": 32, "mode": "out"}
+S->C: {"type": "pinMode", "gpio": 4, "mode": "in"}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 174]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 213]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 128]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 168]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 63]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 211]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 0]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 64]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 141]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 20]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 32]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 0]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 161]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 200]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 218]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 18]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 129]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 207]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 217]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 241]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 219]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 64]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 164]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 166]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 46]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 175]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 34]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 0]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 255]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 33]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 0]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [0, 127]}
+S->C: {"type": "i2cWrite", "addr": 60, "data": [64, 127, 73, 73, 73, 54, 0, 56, 84, 84, 84, 24, 0, 124, 8, 4, 4]}  [data pkt #1]
+S->C: {"type": "i2cWrite", "addr": 60, "data": [64, 120, 0, 56, 68, 68, 68, 32, 0, 127, 8, 4, 4, 120, 0, 62, 65]}  [data pkt #2]
+S->C: {"type": "i2cWrite", "addr": 60, "data": [64, 65, 65, 34, 0, 56, 68, 68, 68, 56, 0, 124, 8, 4, 4, 8, 0]}  [data pkt #3]
+S->C: ... (remaining SSD1306 0x40 GDDRAM packets condensed) ...
+S->C: {"type": "i2cWrite", "addr": 60, "data": [64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}  [data pkt #64]
+S->C: {"type": "serial", "data": "boot ok\r\n"}
+S->C: {"type": "digitalWrite", "gpio": 32, "value": 1}
+S->C: {"type": "digitalWrite", "gpio": 32, "value": 0}
+S->C: {"type": "dhtRead", "gpio": 33, "id": 1}
+C->S: {"type": "value", "id": 1, "value": {"temp": 26.5, "hum": 41.0}}
+S->C: {"type": "dhtRead", "gpio": 33, "id": 2}
+C->S: {"type": "value", "id": 2, "value": {"temp": 26.5, "hum": 41.0}}
+S->C: {"type": "serial", "data": "DHT temp=26.5C hum=41.0%\r\n"}
+S->C: {"type": "digitalRead", "gpio": 4, "id": 3}
+C->S: {"type": "value", "id": 3, "value": 0}
+S->C: {"type": "serial", "data": "no motion\r\n"}
+S->C: {"type": "digitalWrite", "gpio": 32, "value": 1}
+S->C: {"type": "digitalWrite", "gpio": 32, "value": 0}
+S->C: {"type": "digitalRead", "gpio": 4, "id": 4}
+C->S: {"type": "value", "id": 4, "value": 1}
+S->C: {"type": "serial", "data": "motion detected\r\n"}
+C->S: {"type": "stop"}
+S->C: {"type": "digitalWrite", "gpio": 32, "value": 1}
+S->C: {"type": "stopped", "reason": "stop", "code": -9}
+
+=== Summary ===
+  [PASS] health: HTTP 200, version=0.1.0, compiler=g++ (Debian 12.2.0-14+deb12u1) 12.2.0
+  [PASS] libraries: 8 entries
+  [PASS] unsupported_lib: Unsupported library: #include <WiFi.h> is not available in BenchCore (single-file sketches only; nothing is stubbed sile
+  [PASS] gpio32_blink: pinMode_out=True, writes=[1, 0, 1, 0, 1]
+  [PASS] dht33_serial: dht_requests=2, saw_26_5=True
+  [PASS] pir4_motion: pir_reads=2, motion_before_flip=False, motion_after_flip=True
+  [PASS] ssd1306_i2c_0x3c: cmd_txns=32, data_pkts=64, gddram_bytes=1024, nonzero_bytes=109
+  [PASS] stop_lifecycle: stop_sent=True, stopped={'type': 'stopped', 'reason': 'stop', 'code': -9}
+
+Overall: ALL PASS

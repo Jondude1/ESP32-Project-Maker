@@ -1,0 +1,14 @@
+{
+  "core_headers": ["Arduino.h", "Wire.h", "SPI.h", "HardwareSerial.h"],
+  "std_headers": ["stdint.h", "stddef.h", "stdio.h", "stdlib.h", "string.h", "stdbool.h", "math.h", "ctype.h", "limits.h", "stdarg.h", "cstdint", "cstddef", "cstdio", "cstdlib", "cstring", "cmath", "cctype", "climits", "string", "vector", "array", "map", "algorithm", "functional", "utility", "memory", "numeric", "cstdarg"],
+  "libraries": [
+    {"name": "Serial", "version": "core", "type": "core", "headers": [], "deps": [], "note": "Serial: begin, print/println (string/int/float/char), printf, write, available, read, peek, readString, readStringUntil, parseInt; input via serialIn."},
+    {"name": "Wire", "version": "core", "type": "core", "headers": ["Wire.h"], "deps": [], "note": "I2C master: beginTransmission/write/endTransmission, requestFrom/available/read. endTransmission always reports ACK (0)."},
+    {"name": "SPI", "version": "core", "type": "core", "headers": ["SPI.h"], "deps": [], "note": "SPI master, write-only: transfer/transfer16/writeBytes; reads return 0. DC/CS are plain GPIOs."},
+    {"name": "Adafruit GFX Library", "version": "1.0.0-benchcore", "type": "library", "dir": "Adafruit_GFX", "headers": ["Adafruit_GFX.h"], "deps": [], "aliases": ["Adafruit_GFX", "Adafruit GFX", "Adafruit GFX Library"], "note": "Text (classic 5x7 font), lines, rects, circles, bitmaps; API subset of Adafruit_GFX 1.11."},
+    {"name": "Adafruit SSD1306", "version": "1.0.0-benchcore", "type": "library", "dir": "Adafruit_SSD1306", "headers": ["Adafruit_SSD1306.h"], "deps": ["Adafruit GFX Library"], "aliases": ["Adafruit_SSD1306", "Adafruit SSD1306"], "note": "I2C 128x64 / 128x32 OLED; emits real SSD1306 I2C traffic through Wire."},
+    {"name": "Adafruit ST7735 and ST7789 Library", "version": "1.0.0-benchcore", "type": "library", "dir": "Adafruit_ST7735", "headers": ["Adafruit_ST7735.h"], "deps": ["Adafruit GFX Library"], "aliases": ["Adafruit_ST7735", "Adafruit ST7735", "Adafruit ST7735 Library"], "note": "ST7735 160x128 TFT (hardware SPI); emits CASET/RASET/RAMWR traffic with DC via digitalWrite. ST7789 not included."},
+    {"name": "DHT sensor library", "version": "1.0.0-benchcore", "type": "library", "dir": "DHT", "headers": ["DHT.h"], "deps": [], "aliases": ["DHT", "DHT sensor library", "DHT22", "DHT11"], "note": "DHT11/DHT22 temperature + humidity through the dhtRead device call."},
+    {"name": "Adafruit NeoPixel", "version": "1.0.0-benchcore", "type": "library", "dir": "Adafruit_NeoPixel", "headers": ["Adafruit_NeoPixel.h"], "deps": [], "aliases": ["Adafruit_NeoPixel", "NeoPixel", "Adafruit NeoPixel"], "note": "WS2812 strips up to 1024 LEDs; show() sends the colour array to the app."}
+  ]
+}

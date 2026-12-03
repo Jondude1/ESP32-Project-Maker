@@ -3,6 +3,13 @@ package com.jondude.esp32projectmaker.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.jondude.esp32projectmaker.benchcore.BenchCoreApi
+import com.jondude.esp32projectmaker.benchcore.BenchCoreRunner
+import com.jondude.esp32projectmaker.benchcore.BenchCoreSettings
+import com.jondude.esp32projectmaker.benchcore.BenchCoreStatus
+import com.jondude.esp32projectmaker.benchcore.DEFAULT_BENCHCORE_LIBRARIES
+import com.jondude.esp32projectmaker.benchcore.LibraryEntry
+import com.jondude.esp32projectmaker.data.ArduinoDemos
 import com.jondude.esp32projectmaker.data.MosaicoProject
 import com.jondude.esp32projectmaker.data.MosaicoScript
 import com.jondude.esp32projectmaker.data.firstBootProjects
@@ -29,13 +36,16 @@ import com.jondude.esp32projectmaker.runtime.EnvironmentState
 import com.jondude.esp32projectmaker.runtime.HardwareBus
 import com.jondude.esp32projectmaker.runtime.MicroPythonRunner
 import com.jondude.esp32projectmaker.runtime.NativeRunner
+import com.jondude.esp32projectmaker.runtime.RunEngine
 import com.jondude.esp32projectmaker.runtime.RunLock
 import com.jondude.esp32projectmaker.runtime.RunState
 import com.jondude.esp32projectmaker.runtime.UnavailableRunner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +58,7 @@ import java.util.UUID
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = ProjectStore(app.filesDir)
+    private val benchCoreSettings = BenchCoreSettings(app.filesDir)
 
     private val _projects = MutableStateFlow<List<Project>>(emptyList())
     val projects: StateFlow<List<Project>> = _projects.asStateFlow()
@@ -95,20 +106,86 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val oledPixels: StateFlow<Map<String, BooleanArray>> =
         _bus.flatMapLatest { it.oledFrames }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
+    private val sharedConsole = MutableStateFlow<List<String>>(emptyList())
+
     private val runner: MicroPythonRunner = try {
         System.loadLibrary("micropython_bench")
-        NativeRunner {
-            val assets = app.assets
-            (assets.list("pyshims") ?: emptyArray()).filter { it.endsWith(".py") }.associate { f ->
-                f.removeSuffix(".py") to assets.open("pyshims/$f").bufferedReader().use { it.readText() }
+        NativeRunner(
+            shims = {
+                val assets = app.assets
+                (assets.list("pyshims") ?: emptyArray()).filter { it.endsWith(".py") }.associate { f ->
+                    f.removeSuffix(".py") to assets.open("pyshims/$f").bufferedReader().use { it.readText() }
+                }
+            },
+            _console = sharedConsole
+        )
+    } catch (e: Throwable) {
+        UnavailableRunner(e.message ?: e.toString(), _console = sharedConsole)
+    }
+    private val arduinoRunner = BenchCoreRunner(_console = sharedConsole)
+    private val _activeEngine = MutableStateFlow(RunEngine.MICROPYTHON)
+    val activeEngine: StateFlow<RunEngine> = _activeEngine.asStateFlow()
+
+    val runtimeLabel: String = runner.engineLabel
+    val microPythonState: StateFlow<RunState> = runner.state
+    val arduinoState: StateFlow<RunState> = arduinoRunner.state
+
+    /** Combined run state across MicroPython and Arduino — drives [RunLock] and bench lock UI. */
+    val runState: StateFlow<RunState> = combine(
+        runner.state,
+        arduinoRunner.state,
+        _activeEngine
+    ) { mp, ard, eng -> RunLock.combinedState(mp, ard, eng) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, RunState.IDLE)
+
+    /** Shared console for MicroPython print() output and Arduino Serial monitor. */
+    val console: StateFlow<List<String>> = sharedConsole.asStateFlow()
+
+    // ------------------------------------------------------------ BenchCore (Phase 3)
+    private val _benchCoreAddress = MutableStateFlow(benchCoreSettings.load())
+    val benchCoreAddress: StateFlow<String> = _benchCoreAddress.asStateFlow()
+
+    private val _benchCoreStatus = MutableStateFlow(BenchCoreStatus.NOT_CHECKED)
+    val benchCoreStatus: StateFlow<BenchCoreStatus> = _benchCoreStatus.asStateFlow()
+
+    private val _benchCoreStatusDetail = MutableStateFlow<String?>(null)
+    val benchCoreStatusDetail: StateFlow<String?> = _benchCoreStatusDetail.asStateFlow()
+
+    private val _benchCoreLibraries = MutableStateFlow<List<LibraryEntry>>(DEFAULT_BENCHCORE_LIBRARIES)
+    val benchCoreLibraries: StateFlow<List<LibraryEntry>> = _benchCoreLibraries.asStateFlow()
+
+    private var healthJob: Job? = null
+
+    fun updateBenchCoreAddress(address: String) {
+        val cleaned = address.trim()
+        _benchCoreAddress.value = cleaned
+        benchCoreSettings.save(cleaned)
+        refreshBenchCoreStatus()
+    }
+
+    /** Quietly pings `GET /health` and (when reachable) refreshes `GET /libraries`. Never throws or blocks UI. */
+    fun refreshBenchCoreStatus() {
+        val addr = _benchCoreAddress.value
+        healthJob?.cancel()
+        healthJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = BenchCoreApi.checkHealth(addr)
+            _benchCoreStatus.value = result.status
+            _benchCoreStatusDetail.value = when (result.status) {
+                BenchCoreStatus.REACHABLE -> result.health?.let { h ->
+                    listOfNotNull(
+                        h.version.takeIf { it.isNotBlank() }?.let { "v$it" },
+                        h.compiler.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ").ifBlank { null }
+                }
+                BenchCoreStatus.UNREACHABLE -> result.detail
+                BenchCoreStatus.NOT_CHECKED -> null
+            }
+            if (result.status == BenchCoreStatus.REACHABLE) {
+                val libs = BenchCoreApi.fetchLibraries(addr)
+                if (libs != null) _benchCoreLibraries.value = libs
             }
         }
-    } catch (e: Throwable) {
-        UnavailableRunner(e.message ?: e.toString())
     }
-    val runtimeLabel: String = runner.engineLabel
-    val runState: StateFlow<RunState> = runner.state
-    val console: StateFlow<List<String>> = runner.console
 
     // ------------------------------------------------------------ in-app updater
     sealed interface UpdateState {
@@ -176,6 +253,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------ internals
     private fun rebuildBus() {
         if (runner.state.value == RunState.RUNNING) { runner.stop() }
+        if (arduinoRunner.state.value == RunState.RUNNING) { arduinoRunner.stop() }
         val b = HardwareBus(_project.value)
         b.environment.value = _environment.value
         b.refresh()
@@ -271,8 +349,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------ bench edits
-    /** Run-state lock: bench edits are no-ops while the code runs (see [RunLock]). */
-    private fun canEdit(): Boolean = RunLock.canEdit(runner.state.value)
+    /** Run-state lock: bench edits are no-ops while either engine runs (see [RunLock]). */
+    private fun canEdit(): Boolean =
+        RunLock.canEdit(RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value))
 
     fun addPart(partId: String) {
         if (!canEdit()) return
@@ -381,12 +460,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun runCode() {
         if (runner.state.value == RunState.RUNNING) return
+        if (arduinoRunner.state.value == RunState.RUNNING) arduinoRunner.stop()
+        _activeEngine.value = RunEngine.MICROPYTHON
         rebuildBus() // fresh bus from the current project: code sees the bench exactly as wired
         runner.start(_project.value.microPythonCode)
     }
 
     fun stopCode() = runner.stop()
-    fun clearConsole() = runner.clearConsole()
+
+    fun updateArduinoCode(code: String) {
+        update(_project.value.copy(arduinoCode = code))
+    }
+
+    fun updateArduinoLibraries(libraries: List<String>) {
+        update(_project.value.copy(arduinoLibraries = libraries.map { it.trim() }.filter { it.isNotEmpty() }))
+    }
+
+    /** Loads the matching Arduino demo sketch + libraries for the open project. */
+    fun loadArduinoDemo() {
+        val isMosaico = _project.value.id == MosaicoProject.ID
+        update(
+            _project.value.copy(
+                arduinoCode = if (isMosaico) ArduinoDemos.MOSAICO else ArduinoDemos.DEMO,
+                arduinoLibraries = if (isMosaico) ArduinoDemos.MOSAICO_LIBRARIES else ArduinoDemos.DEMO_LIBRARIES
+            )
+        )
+    }
+
+    fun runArduino() {
+        if (runner.state.value == RunState.RUNNING) runner.stop()
+        if (arduinoRunner.state.value == RunState.RUNNING) arduinoRunner.stop()
+        _activeEngine.value = RunEngine.ARDUINO
+        rebuildBus() // fresh bus from the current project: sketch sees the bench exactly as wired
+        val p = _project.value
+        arduinoRunner.start(_benchCoreAddress.value, p.arduinoCode, p.arduinoLibraries)
+    }
+
+    fun stopArduino() = arduinoRunner.stop()
+
+    fun sendArduinoSerial(text: String) {
+        if (text.isEmpty()) return
+        val payload = if (text.endsWith("\n")) text else "$text\n"
+        if (arduinoRunner.sendSerial(payload)) {
+            sharedConsole.update { (it + "> ${text.trimEnd('\r', '\n')}").takeLast(500) }
+        }
+    }
+
+    fun clearConsole() {
+        sharedConsole.value = emptyList()
+    }
 
     fun setEnvironment(transform: (EnvironmentState) -> EnvironmentState) {
         _environment.value = transform(_environment.value)
@@ -426,6 +548,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         runner.stop()
+        arduinoRunner.stop()
         if (BenchBridge.bus === _bus.value) BenchBridge.bus = null
     }
 
