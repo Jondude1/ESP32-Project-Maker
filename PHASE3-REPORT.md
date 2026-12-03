@@ -87,7 +87,15 @@ advanced workflow": brainstorm with Helios/Claude → physical parts
 built in SolidCraft (same models imported into the app's project
 view, with joint/pivot metadata) → project comes to life in the app
 (AI wires/codes/runs it) → the in-app Phase 4 agent stays throughout
-→ only then print + wire for real. Not started.
+→ only then print + wire for real → final stage: export & flash the
+EXACT simulated code (hash-stamped package) onto the real boards
+through the Raspberry Pi flash station, with board identification +
+Jon's confirmation before any flash. Also recorded: "Live Helios
+session" in SPEC's Phase 4 agent section — Helios joins Jon's open
+project live via the Nexus hub (same tool surface as the in-app
+agent, visible/announced/undoable, session explicitly opened and
+ended by Jon) so they can iterate on a project in real time from
+Jon's normal chat; Phase 6 inherits it. Not started.
 
 # Run B — app side (v0.3.0, versionCode 4)
 
@@ -146,8 +154,9 @@ view, with joint/pivot metadata) → project comes to life in the app
 - `android:usesCleartextTraffic="true"` is set so Android 9+ allows `ws://` and `http://` to Athena's tailnet IP.
 
 ## Delivery (v0.3.0)
-- **Commit:** pending push (filled in workspace copy after push & verification).
-- **Tag:** `v0.3.0` (pending).
-- **Actions:** pending.
-- **Release:** pending.
-- **Remote-tree comparison:** pending.
+- **Commit:** remote `6a70fe7690513d9083078bf354915b6f48f69bde` on `main` (parent = v0.2.1 remote commit `67440b7781ba32e6b46a7c8d2eaace73958f3a56`); local clone commit `af0ef4cf693c0114b66e15a969fb39ad96242e72`. 53 changed files pushed via `gh_push_tree.py` (clone reset to `origin/main` first; `benchcore/` and `PHASE3-REPORT.md` included; build dirs, `__pycache__`, logs, and working briefs excluded). Message: `"Phase 3: BenchCore Arduino C++ service + app integration (v0.3.0)"`.
+- **Tag:** `v0.3.0` → `6a70fe7690513d9083078bf354915b6f48f69bde` (created via GitHub refs API).
+- **Actions:** run **47195877635** (`Release` workflow, tag `v0.3.0`, https://github.com/Jondude1/ESP32-Project-Maker/actions/runs/47195877635) — **completed / success** (all steps green: Build debug APK + Name the APK + Publish GitHub Release).
+- **Release:** https://github.com/Jondude1/ESP32-Project-Maker/releases/tag/v0.3.0 — asset `ESP32ProjectMaker-v0.3.0.apk` (18,316,787 bytes, `uploaded`), `draft=false`, `prerelease=false`; `releases/latest` returns `v0.3.0`.
+- **Remote-tree comparison:** remote recursive tree of `6a70fe769` vs the 333-file pre-push snapshot by git blob SHA-1: **333/333 identical, 0 missing, 0 extra, 0 diff, not truncated.**
+- Note: the pushed copy of this report shows the pre-push placeholder lines for this Delivery section; this workspace copy is the filled-in one (same pattern as `PHASE2-REPORT.md`).

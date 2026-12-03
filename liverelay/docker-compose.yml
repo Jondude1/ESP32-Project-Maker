@@ -1,0 +1,10 @@
+services:
+  liverelay:
+    build: .
+    container_name: liverelay
+    restart: unless-stopped
+    ports:
+      - "8651:8651"
+    environment:
+      - LIVE_RELAY_PORT=8651
+      - LIVE_RELAY_TOKEN=${LIVE_RELAY_TOKEN}

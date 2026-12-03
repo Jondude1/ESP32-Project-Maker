@@ -3,6 +3,27 @@ package com.jondude.esp32projectmaker.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.jondude.esp32projectmaker.agent.AgentLoop
+import com.jondude.esp32projectmaker.agent.AgentTools
+import com.jondude.esp32projectmaker.agent.BenchController
+import com.jondude.esp32projectmaker.agent.BenchHighlight
+import com.jondude.esp32projectmaker.agent.BenchSnapshot
+import com.jondude.esp32projectmaker.agent.CodeLanguage
+import com.jondude.esp32projectmaker.agent.HermesClient
+import com.jondude.esp32projectmaker.agent.HermesSettings
+import com.jondude.esp32projectmaker.agent.HermesStatus
+import com.jondude.esp32projectmaker.agent.TranscriptEntry
+import com.jondude.esp32projectmaker.agent.buildBenchSnapshot
+import com.jondude.esp32projectmaker.agent.nextSequentialInstanceId
+import com.jondude.esp32projectmaker.live.LiveSessionClient
+import com.jondude.esp32projectmaker.live.LiveSessionConfig
+import com.jondude.esp32projectmaker.live.LiveSessionSettings
+import com.jondude.esp32projectmaker.live.LiveSessionState
+import com.jondude.esp32projectmaker.teach.Lesson
+import com.jondude.esp32projectmaker.teach.LessonStep
+import com.jondude.esp32projectmaker.teach.SenseTheRoom
+import com.jondude.esp32projectmaker.teach.TeachEngine
+import com.jondude.esp32projectmaker.teach.TeachState
 import com.jondude.esp32projectmaker.benchcore.BenchCoreApi
 import com.jondude.esp32projectmaker.benchcore.BenchCoreRunner
 import com.jondude.esp32projectmaker.benchcore.BenchCoreSettings
@@ -16,7 +37,9 @@ import com.jondude.esp32projectmaker.data.firstBootProjects
 import com.jondude.esp32projectmaker.data.DemoScript
 import com.jondude.esp32projectmaker.data.ProjectStore
 import com.jondude.esp32projectmaker.data.boardById
+import com.jondude.esp32projectmaker.data.decodeBenchPack
 import com.jondude.esp32projectmaker.data.defaultWireColor
+import com.jondude.esp32projectmaker.data.encodeBenchPack
 import com.jondude.esp32projectmaker.data.partById
 import com.jondude.esp32projectmaker.domain.Finding
 import com.jondude.esp32projectmaker.domain.Nets
@@ -55,10 +78,13 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
 
     private val store = ProjectStore(app.filesDir)
     private val benchCoreSettings = BenchCoreSettings(app.filesDir)
+    private val hermesSettings = HermesSettings(app.filesDir)
+    private val liveSessionSettings = LiveSessionSettings(app.filesDir)
+    private val hermesClient = HermesClient()
 
     private val _projects = MutableStateFlow<List<Project>>(emptyList())
     val projects: StateFlow<List<Project>> = _projects.asStateFlow()
@@ -78,6 +104,62 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** null = pick the colour automatically from the pin you start at. */
     private val _wireColor = MutableStateFlow<String?>(null)
     val wireColor: StateFlow<String?> = _wireColor.asStateFlow()
+
+    /** Visual highlight driven by the agent / guide tools; auto-clears when project structure changes. */
+    private val _highlight = MutableStateFlow<BenchHighlight?>(null)
+    val highlight: StateFlow<BenchHighlight?> = _highlight.asStateFlow()
+
+    /** Typed agent tool surface backed by this ViewModel. */
+    val agentTools: AgentTools = AgentTools(this)
+    private val agentLoop: AgentLoop = AgentLoop(hermesClient, agentTools, this)
+
+    // ------------------------------------------------------------ Hermes guide dock (Phase 4)
+    private val _hermesStatus = MutableStateFlow(HermesStatus.NOT_CONFIGURED)
+    val hermesStatus: StateFlow<HermesStatus> = _hermesStatus.asStateFlow()
+
+    private val _hermesStatusDetail = MutableStateFlow<String?>(null)
+    val hermesStatusDetail: StateFlow<String?> = _hermesStatusDetail.asStateFlow()
+
+    private val _transcript = MutableStateFlow<List<TranscriptEntry>>(emptyList())
+    val transcript: StateFlow<List<TranscriptEntry>> = _transcript.asStateFlow()
+
+    private val _agentBusy = MutableStateFlow(false)
+    val agentBusy: StateFlow<Boolean> = _agentBusy.asStateFlow()
+
+    private val _canUndoAgent = MutableStateFlow(false)
+    val canUndoAgent: StateFlow<Boolean> = _canUndoAgent.asStateFlow()
+
+    private var hermesRefreshJob: Job? = null
+
+    // ------------------------------------------------------------ Teach mode (Phase 4)
+    private var teachEngine: TeachEngine? = null
+    private var lastTeachHighlightStepId: String? = null
+
+    private val _teachState = MutableStateFlow<TeachState?>(null)
+    val teachState: StateFlow<TeachState?> = _teachState.asStateFlow()
+
+    private val _teachBoardMismatch = MutableStateFlow<String?>(null)
+    val teachBoardMismatch: StateFlow<String?> = _teachBoardMismatch.asStateFlow()
+
+    // ------------------------------------------------------------ Live Helios session (Phase 4)
+    private val _liveSession = MutableStateFlow(LiveSessionState())
+    val liveSession: StateFlow<LiveSessionState> = _liveSession.asStateFlow()
+
+    private val _liveSessionConfig = MutableStateFlow(liveSessionSettings.load())
+    val liveSessionConfig: StateFlow<LiveSessionConfig> = _liveSessionConfig.asStateFlow()
+
+    private val liveSessionClient = LiveSessionClient(
+        tools = agentTools,
+        controller = this,
+        onState = { st -> _liveSession.value = st },
+        onAnnouncement = { announcement, ok ->
+            _transcript.update { it + TranscriptEntry.AgentDid(announcement, ok) }
+            _canUndoAgent.value = agentTools.canUndo
+        },
+        runAction = { block ->
+            viewModelScope.launch(Dispatchers.Main) { block() }
+        }
+    )
 
     private var saveJob: Job? = null
     private var instanceCounter = 0
@@ -248,6 +330,214 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         revalidate()
         rebuildBus()
+        viewModelScope.launch {
+            runState.collect { rs ->
+                val engine = teachEngine ?: return@collect
+                engine.onRunStateChanged(_project.value, rs, _activeEngine.value)
+                publishTeachSnapshot()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ Hermes guide & Teach actions
+    /** Saves Jon's one-time hub token in filesDir (never logged) and provisions/checks Hermes. */
+    fun connectHermesWithHubToken(token: String) {
+        hermesSettings.saveHubToken(token)
+        refreshHermes()
+    }
+
+    /**
+     * Provisions Hermes credentials from the hub if the key is blank and a hub token is saved,
+     * then verifies reachability against `{hermesUrl}/models`. Called on Guide tab open & Reconnect.
+     */
+    fun refreshHermes() {
+        hermesRefreshJob?.cancel()
+        hermesRefreshJob = viewModelScope.launch(Dispatchers.IO) {
+            val current = hermesSettings.load()
+            if (!current.hasHubToken && !current.isProvisioned) {
+                _hermesStatus.value = HermesStatus.NOT_CONFIGURED
+                _hermesStatusDetail.value = "Enter your hub token to connect"
+                return@launch
+            }
+            _hermesStatus.value = HermesStatus.CHECKING
+            _hermesStatusDetail.value = null
+
+            if (!current.isProvisioned && current.hasHubToken) {
+                val prov = hermesClient.provision(hermesSettings)
+                if (prov.status != HermesStatus.READY) {
+                    _hermesStatus.value = prov.status
+                    _hermesStatusDetail.value = prov.detail
+                    return@launch
+                }
+            }
+
+            val reach = hermesClient.checkReachable(hermesSettings)
+            if (reach.status == HermesStatus.UNREACHABLE && reach.detail == "HTTP 401" && current.hasHubToken) {
+                val reprov = hermesClient.provision(hermesSettings)
+                if (reprov.status == HermesStatus.READY) {
+                    val recheck = hermesClient.checkReachable(hermesSettings)
+                    _hermesStatus.value = recheck.status
+                    _hermesStatusDetail.value = recheck.detail
+                    return@launch
+                }
+                _hermesStatus.value = reprov.status
+                _hermesStatusDetail.value = reprov.detail
+                return@launch
+            }
+
+            _hermesStatus.value = reach.status
+            _hermesStatusDetail.value = reach.detail
+        }
+    }
+
+    /** Sends a user message through [AgentLoop] if Hermes is READY; never invents offline answers. */
+    fun sendAgentMessage(text: String) {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty() || _agentBusy.value) return
+        if (_hermesStatus.value != HermesStatus.READY) {
+            val detail = _hermesStatusDetail.value?.let { " ($it)" }.orEmpty()
+            val statusWord = when (_hermesStatus.value) {
+                HermesStatus.NOT_CONFIGURED -> "not configured"
+                HermesStatus.BAD_TOKEN -> "rejected hub token"
+                HermesStatus.CHECKING -> "still checking connection"
+                HermesStatus.UNREACHABLE -> "unreachable"
+                HermesStatus.READY -> "ready"
+            }
+            _transcript.update {
+                it + TranscriptEntry.Note("Cannot send — Hermes is $statusWord$detail.")
+            }
+            return
+        }
+        _agentBusy.value = true
+        viewModelScope.launch {
+            try {
+                val config = hermesSettings.load()
+                agentLoop.sendUserMessage(
+                    userText = cleaned,
+                    config = config,
+                    supportedLibraries = _benchCoreLibraries.value
+                ) { entry ->
+                    _transcript.update { it + entry }
+                    _canUndoAgent.value = agentTools.canUndo
+                }
+            } finally {
+                _canUndoAgent.value = agentTools.canUndo
+                _agentBusy.value = false
+            }
+        }
+    }
+
+    /** Undoes the last agent action through [AgentTools] and announces it in the Guide transcript. */
+    fun undoLastAgentAction() {
+        if (_agentBusy.value) return
+        val outcome = agentTools.undo()
+        _transcript.update { it + TranscriptEntry.AgentDid(outcome.announcement, outcome.ok) }
+        _canUndoAgent.value = agentTools.canUndo
+    }
+
+    fun startLesson(lesson: Lesson = SenseTheRoom.lesson) {
+        val currentBoard = _project.value.boardId
+        if (currentBoard != lesson.requiredBoardId) {
+            _teachBoardMismatch.value =
+                "This lesson is built for ${boardById(lesson.requiredBoardId).name}, " +
+                    "but the open project uses ${boardById(currentBoard).name}."
+            return
+        }
+        _teachBoardMismatch.value = null
+        lastTeachHighlightStepId = null
+        teachEngine = TeachEngine(lesson)
+        syncTeachWithBench()
+    }
+
+    fun startLessonOnFreshBoard(lesson: Lesson = SenseTheRoom.lesson) {
+        newProject(lesson.title, lesson.requiredBoardId)
+        startLesson(lesson)
+    }
+
+    fun nextTeachStep() {
+        val engine = teachEngine ?: return
+        val rs = RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value)
+        engine.next(_project.value, rs, _activeEngine.value)
+        publishTeachSnapshot()
+    }
+
+    /** Executes the current teach step through [AgentTools], announcing every action in the transcript. */
+    fun doTeachStepForMe() {
+        if (_agentBusy.value) return
+        val engine = teachEngine ?: return
+        val step = engine.currentStep ?: return
+        val calls = step.agentActions(_project.value)
+        if (calls.isEmpty()) return
+        for (call in calls) {
+            val outcome = agentTools.execute(call.tool, call.args)
+            _transcript.update { it + TranscriptEntry.AgentDid(outcome.announcement, outcome.ok) }
+            _canUndoAgent.value = agentTools.canUndo
+            if (call.tool == "run" && outcome.ok && step is LessonStep.Run) {
+                val rs = RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value)
+                engine.recordRun(step.language, _project.value, rs, _activeEngine.value)
+            }
+        }
+        syncTeachWithBench()
+    }
+
+    /** Exits teach mode without modifying the project beyond what has already been done. */
+    fun exitLesson() {
+        teachEngine = null
+        lastTeachHighlightStepId = null
+        _teachState.value = null
+        _teachBoardMismatch.value = null
+        setHighlight(null)
+    }
+
+    // ------------------------------------------------------------ Live Helios session controls
+    fun saveLiveSessionSettings(address: String, token: String): LiveSessionConfig {
+        val saved = liveSessionSettings.save(LiveSessionConfig(address = address, token = token))
+        _liveSessionConfig.value = saved
+        return saved
+    }
+
+    fun startLiveSession(address: String? = null, token: String? = null) {
+        val cfg = if (address != null || token != null) {
+            val cur = _liveSessionConfig.value
+            saveLiveSessionSettings(address ?: cur.address, token ?: cur.token)
+        } else {
+            liveSessionSettings.load().also { _liveSessionConfig.value = it }
+        }
+        liveSessionClient.start(cfg.address, cfg.token)
+    }
+
+    fun stopLiveSession() {
+        liveSessionClient.stop()
+    }
+
+    private fun syncTeachWithBench() {
+        val engine = teachEngine ?: run {
+            _teachState.value = null
+            return
+        }
+        val rs = RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value)
+        engine.onProjectChanged(_project.value, rs, _activeEngine.value)
+        publishTeachSnapshot()
+    }
+
+    private fun publishTeachSnapshot() {
+        val engine = teachEngine ?: run {
+            _teachState.value = null
+            return
+        }
+        val rs = RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value)
+        val snap = engine.snapshot(_project.value, rs, _activeEngine.value)
+        _teachState.value = snap
+
+        val step = snap.currentStep
+        if (step is LessonStep.Wire && step.id != lastTeachHighlightStepId) {
+            lastTeachHighlightStepId = step.id
+            val pins = step.targetPins(_project.value)
+            if (pins.isNotEmpty()) setHighlight(BenchHighlight(pins = pins))
+        } else if (step !is LessonStep.Wire && lastTeachHighlightStepId != null) {
+            lastTeachHighlightStepId = null
+            setHighlight(null)
+        }
     }
 
     // ------------------------------------------------------------ internals
@@ -263,6 +553,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun update(new: Project) {
         val old = _project.value
+        val structureChanged = new.id != old.id || new.boardId != old.boardId || new.wires != old.wires ||
+            new.parts != old.parts || new.boardX != old.boardX || new.boardY != old.boardY
+        if (structureChanged) {
+            _highlight.value = null
+        }
         _project.value = new
         if (new.id != old.id || new.boardId != old.boardId || new.wires != old.wires ||
             new.parts.map { it.instanceId to it.partId } != old.parts.map { it.instanceId to it.partId }
@@ -270,6 +565,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _projects.value = _projects.value.map { if (it.id == new.id) new else it }
         revalidate()
         persist()
+        syncTeachWithBench()
     }
 
     private fun revalidate() {
@@ -301,9 +597,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val target = _projects.value.firstOrNull { it.id == id } ?: return
         _project.value = target
         clearSelection()
+        _highlight.value = null
+        _teachBoardMismatch.value = null
         revalidate()
         rebuildBus()
         persist()
+        syncTeachWithBench()
+        liveSessionClient.notifyProjectChanged(target.name)
     }
 
     fun newProject(name: String, boardId: String) {
@@ -315,9 +615,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _projects.value = _projects.value + p
         _project.value = p
         clearSelection()
+        _highlight.value = null
+        _teachBoardMismatch.value = null
         revalidate()
         rebuildBus()
         persist()
+        syncTeachWithBench()
+        liveSessionClient.notifyProjectChanged(p.name)
     }
 
     fun deleteProject(id: String) {
@@ -325,15 +629,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _projects.value = _projects.value.filterNot { it.id == id }
         if (_project.value.id == id) {
             _project.value = _projects.value.first()
+            _highlight.value = null
+            _teachBoardMismatch.value = null
             revalidate()
             rebuildBus()
+            syncTeachWithBench()
         }
         persist()
+    }
+
+    /** Serialises the currently open project as a shareable bench pack JSON string. */
+    fun exportBenchPack(): String = encodeBenchPack(_project.value)
+
+    /**
+     * Imports a bench pack JSON string as a new project (assigning a fresh id if it collides with an existing one)
+     * and opens it. Returns null on success, or a plain-language error message on failure.
+     */
+    fun importBenchPack(json: String): String? {
+        val decoded = decodeBenchPack(json).getOrElse { err ->
+            return err.message ?: "Could not import bench pack."
+        }
+        val existingIds = _projects.value.map { it.id }.toSet()
+        val imported = if (decoded.id.isBlank() || decoded.id in existingIds) {
+            decoded.copy(id = UUID.randomUUID().toString())
+        } else {
+            decoded
+        }
+        _projects.value = _projects.value + imported
+        _project.value = imported
+        clearSelection()
+        _highlight.value = null
+        _teachBoardMismatch.value = null
+        revalidate()
+        rebuildBus()
+        persist()
+        syncTeachWithBench()
+        liveSessionClient.notifyProjectChanged(imported.name)
+        return null
     }
 
     fun renameProject(name: String) {
         if (name.isBlank()) return
         update(_project.value.copy(name = name))
+        liveSessionClient.notifyProjectChanged(name)
     }
 
     fun changeBoard(boardId: String) {
@@ -348,10 +686,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update(_project.value.copy(boardId = boardId, wires = kept))
     }
 
-    // ------------------------------------------------------------ bench edits
+    // ------------------------------------------------------------ bench edits & BenchController
     /** Run-state lock: bench edits are no-ops while either engine runs (see [RunLock]). */
-    private fun canEdit(): Boolean =
+    override fun canEdit(): Boolean =
         RunLock.canEdit(RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value))
+
+    override fun currentProject(): Project = _project.value
+
+    override fun snapshot(): BenchSnapshot = buildBenchSnapshot(
+        project = _project.value,
+        findings = _findings.value,
+        console = sharedConsole.value,
+        runState = RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value),
+        activeEngine = _activeEngine.value
+    )
 
     fun addPart(partId: String) {
         if (!canEdit()) return
@@ -367,9 +715,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update(_project.value.copy(parts = _project.value.parts + placed))
     }
 
-    fun removePart(instanceId: String) {
-        if (!canEdit()) return
+    override fun placePart(partId: String, x: Float?, y: Float?): PlacedPart? {
+        if (!canEdit()) return null
+        val def = partById(partId) ?: return null
         val p = _project.value
+        val n = p.parts.size
+        val placed = PlacedPart(
+            instanceId = nextSequentialInstanceId(p, def.id),
+            partId = def.id,
+            x = x ?: (420f + (n % 4) * 30f),
+            y = y ?: (420f + (n % 3) * 30f)
+        )
+        update(p.copy(parts = p.parts + placed))
+        return placed
+    }
+
+    override fun removePart(instanceId: String): Boolean {
+        if (!canEdit()) return false
+        val p = _project.value
+        if (p.parts.none { it.instanceId == instanceId }) return false
         update(
             p.copy(
                 parts = p.parts.filterNot { it.instanceId == instanceId },
@@ -377,12 +741,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         )
         clearSelection()
+        return true
     }
 
-    fun movePart(instanceId: String, x: Float, y: Float) {
-        if (!canEdit()) return
+    override fun movePart(instanceId: String, x: Float, y: Float): Boolean {
+        if (!canEdit()) return false
         val p = _project.value
+        if (p.parts.none { it.instanceId == instanceId }) return false
         update(p.copy(parts = p.parts.map { if (it.instanceId == instanceId) it.copy(x = x, y = y) else it }))
+        return true
     }
 
     /** Delta moves read the CURRENT position, so a drag gesture never applies a stale captured x/y. */
@@ -411,25 +778,78 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             current == ref -> _selectedPin.value = null
             else -> {
-                addWire(current, ref)
+                addWire(current, ref, _wireColor.value)
                 _selectedPin.value = null
             }
         }
     }
 
-    private fun addWire(a: PinRef, b: PinRef) {
-        if (!canEdit()) return
+    override fun addWire(from: PinRef, to: PinRef): Wire? = addWire(from, to, color = null)
+
+    /** Adds a wire between [a] and [b], using [color] if provided or automatic pin-role colour if null. */
+    fun addWire(a: PinRef, b: PinRef, color: String?): Wire? {
+        if (!canEdit()) return null
+        if (a == b) return null
         val p = _project.value
         val exists = p.wires.any {
             (it.from == a && it.to == b) || (it.from == b && it.to == a)
         }
-        if (exists) return
+        if (exists) return null
         val board = boardById(p.boardId)
-        val pinInfo = resolvePins(p, board)[a]
-        val color = _wireColor.value
-            ?: defaultWireColor((pinInfo?.role?.name ?: "IO") to (pinInfo?.volts ?: 3.3))
-        val wire = Wire(UUID.randomUUID().toString(), a, b, color)
+        val resolved = resolvePins(p, board)
+        val pinInfoA = resolved[a] ?: return null
+        if (resolved[b] == null) return null
+        val wireColor = color ?: defaultWireColor((pinInfoA.role.name) to pinInfoA.volts)
+        val wire = Wire(UUID.randomUUID().toString(), a, b, wireColor)
         update(p.copy(wires = p.wires + wire))
+        return wire
+    }
+
+    override fun removeWire(wireId: String): Boolean {
+        if (!canEdit()) return false
+        val p = _project.value
+        if (p.wires.none { it.id == wireId }) return false
+        update(p.copy(wires = p.wires.filterNot { it.id == wireId }))
+        if (_selectedWireId.value == wireId) _selectedWireId.value = null
+        return true
+    }
+
+    override fun setCode(language: CodeLanguage, text: String) {
+        if (!canEdit()) return
+        when (language) {
+            CodeLanguage.MICROPYTHON -> updateCode(text)
+            CodeLanguage.ARDUINO -> updateArduinoCode(text)
+        }
+    }
+
+    override fun code(language: CodeLanguage): String = when (language) {
+        CodeLanguage.MICROPYTHON -> _project.value.microPythonCode
+        CodeLanguage.ARDUINO -> _project.value.arduinoCode
+    }
+
+    override fun run(language: CodeLanguage): Boolean {
+        if (!canEdit()) return false
+        when (language) {
+            CodeLanguage.MICROPYTHON -> runCode()
+            CodeLanguage.ARDUINO -> runArduino()
+        }
+        return true
+    }
+
+    override fun stop() {
+        runner.stop()
+        arduinoRunner.stop()
+    }
+
+    override fun setHighlight(highlight: BenchHighlight?) {
+        _highlight.value = highlight?.takeUnless { it.isEmpty }
+    }
+
+    override fun restoreProject(project: Project) {
+        if (!canEdit()) return
+        clearSelection()
+        _highlight.value = null
+        update(project)
     }
 
     fun tapWire(wireId: String) {
@@ -464,6 +884,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _activeEngine.value = RunEngine.MICROPYTHON
         rebuildBus() // fresh bus from the current project: code sees the bench exactly as wired
         runner.start(_project.value.microPythonCode)
+        teachEngine?.recordRun(CodeLanguage.MICROPYTHON, _project.value, runner.state.value, _activeEngine.value)
+        publishTeachSnapshot()
     }
 
     fun stopCode() = runner.stop()
@@ -494,6 +916,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         rebuildBus() // fresh bus from the current project: sketch sees the bench exactly as wired
         val p = _project.value
         arduinoRunner.start(_benchCoreAddress.value, p.arduinoCode, p.arduinoLibraries)
+        teachEngine?.recordRun(CodeLanguage.ARDUINO, _project.value, arduinoRunner.state.value, _activeEngine.value)
+        publishTeachSnapshot()
     }
 
     fun stopArduino() = arduinoRunner.stop()
@@ -547,6 +971,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun touchDisplay(x: Int, y: Int) = bus.touch(x, y)
 
     override fun onCleared() {
+        liveSessionClient.stop()
         runner.stop()
         arduinoRunner.stop()
         if (BenchBridge.bus === _bus.value) BenchBridge.bus = null

@@ -106,3 +106,51 @@ same geometry the app's project view renders; AI wires + codes + runs it on
 the real runtimes; Phase 4 agent stays present in Advanced Build (the
 brainstorm continues in-app, adjustments by conversation); verify in app,
 THEN print parts and wire real hardware.
+
+## 2026-12-03 — Jon: last piece — export & flash through the Pi, exact code
+The app must export and flash the code onto real boards THROUGH the Raspberry
+Pi (bench Pi as flash station — route already proven 2026-12-02 with the
+ESPHome satellite: Nexus compiled, Pi flashed over USB/espflash, board alive).
+It must be the EXACT code that ran in the simulation: export stamped with
+project version + content hash; Arduino source compiles for the real target
+on Athena/Nexus (BenchCore = API-compatible sim core); MicroPython files copy
+as-is. Pi identifies the board (chip/MAC), Jon confirms the target in the app,
+flash + verify, real board's Serial streams back into the app next to the sim
+record. Multi-board projects flash per-board. Recorded into SPEC Phase 6 as
+the final stage of the advanced workflow.
+
+## 2026-12-03 — Jon: Live Helios session inside the app
+"Wire a way for you to iterate inside the app itself — I have a conversation
+with you and you fix the thing in the app itself in real time." Recorded in
+SPEC Phase 4 as "Live Helios session": app holds a live link via the Nexus
+hub (token-gated); Helios joins the OPEN project from chat with the same tool
+surface as the in-app agent (read project, move parts, rewire, edit code,
+run, read console) — changes land live on Jon's screen, visible + undoable,
+session explicit/approved in-app with an indicator. App's own code fixes
+still go build -> release -> in-app update (minutes), but the live session
+lets Helios see/reproduce app problems with full project state.
+
+## 2026-12-03 — Phase 3 COMPLETE: v0.3.0 shipped (BenchCore + Arduino)
+Builder handoff verified independently by Helios: GitHub releases/latest =
+v0.3.0 (APK 18,316,787 B); BenchCore health on Athena :8650 answered live via
+tailnet proxy (ok, g++ 12.2.0) and /libraries responds. E2E transcript in
+benchcore/tests/e2e-transcript.txt (blink, DHT answer-back, PIR flip, SSD1306
+GDDRAM, clean stop — all pass); 88/88 tests green on Helios-side rerun by the
+coordinator. BenchCore = Docker container on Athena (port 8650, restart
+unless-stopped), 8 libraries (Serial/Wire/SPI core + GFX/SSD1306/ST7735/DHT/
+NeoPixel), unsupported includes rejected pre-compile in plain language.
+App default BenchCore address ws://100.67.98.121:8650/session (editable).
+UNTESTED LINK: Tab -> Athena over the tailnet (JVM live check used the VM
+proxy) — Jon's v0.3.0 device test settles it. SPEC now also records Phase 5
+(polish), Phase 6 (Advanced Build + workflow + Pi flash), Live Helios session.
+NEXT: Phase 4 (AI agent dock + teach mode + live session + bench packs).
+
+## 2026-12-03 — Jon device test: v0.3.0 Arduino RUNNING on the Tab (photo)
+Photo shows the Mosaico bench with the Arduino sketch running: Code tab with
+libraries listed (GFX/ST7735/NeoPixel), "Running — bench locked" banner, Stop
+active, and the touch display live-rendering "MOSAICO (Arduino) / Light: 49% /
+Motion: no / LEDs: soft". The sketch was compiled by BenchCore on Athena and
+is driving the bench — THE TAB -> ATHENA LINK IS PROVEN on device. Phase 3 is
+now verified end to end on Jon's real hardware. Try-next suggested: World tab
+motion toggle should flip the display to MOTION! and turn the NeoPixels red
+under the Arduino sketch too.

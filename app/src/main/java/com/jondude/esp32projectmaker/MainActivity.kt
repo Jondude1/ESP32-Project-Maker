@@ -1,8 +1,13 @@
 package com.jondude.esp32projectmaker
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.ui.Alignment
@@ -36,8 +41,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.io.File
 import com.jondude.esp32projectmaker.domain.Severity
 import com.jondude.esp32projectmaker.ui.AgentPanel
 import com.jondude.esp32projectmaker.ui.AppViewModel
@@ -88,7 +95,7 @@ private fun RightPane(vm: AppViewModel, sideTab: SideTab, onTab: (SideTab) -> Un
         SideTab.CHECKS -> ValidationPanel(vm)
         SideTab.CODE -> CodePanel(vm)
         SideTab.WORLD -> EnvironmentPanel(vm)
-        SideTab.AGENT -> AgentPanel()
+        SideTab.AGENT -> AgentPanel(vm)
     }
 }
 
@@ -130,6 +137,28 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
     var mediumTab by remember { mutableStateOf(MediumTab.PARTS) }
     var showNew by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
+    var packStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    val context = LocalContext.current
+
+    val importPackLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = try {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        } catch (e: Throwable) {
+            packStatus = false to "Could not read that file: ${e.message ?: e}"
+            return@rememberLauncherForActivityResult
+        }
+        if (text == null) {
+            packStatus = false to "Could not open the selected file."
+            return@rememberLauncherForActivityResult
+        }
+        val err = vm.importBenchPack(text)
+        packStatus = if (err == null) {
+            true to "Imported '${vm.project.value.name}'."
+        } else {
+            false to err
+        }
+    }
 
     val expanded = sizeClass.widthSizeClass == WindowWidthSizeClass.Expanded
     val medium = sizeClass.widthSizeClass == WindowWidthSizeClass.Medium
@@ -189,7 +218,7 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
                         MediumTab.CHECKS -> ValidationPanel(vm)
                         MediumTab.CODE -> CodePanel(vm)
                         MediumTab.WORLD -> EnvironmentPanel(vm)
-                        MediumTab.GUIDE -> AgentPanel()
+                        MediumTab.GUIDE -> AgentPanel(vm)
                     }
                 }
             }
@@ -214,19 +243,31 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
     }
 
     if (sheet != null) {
-        ModalBottomSheet(onDismissRequest = { sheet = null }) {
+        ModalBottomSheet(onDismissRequest = { sheet = null; packStatus = null }) {
             when (sheet) {
                 Sheet.PROJECTS -> ProjectMenuPanel(
                     vm,
                     onNewProject = { showNew = true },
-                    onRename = { showRename = true }
+                    onRename = { showRename = true },
+                    onExportPack = {
+                        val err = shareBenchPack(context, project.name, vm.exportBenchPack())
+                        packStatus = if (err == null) {
+                            true to "Exported '${project.name}' bench pack."
+                        } else {
+                            false to err
+                        }
+                    },
+                    onImportPack = {
+                        importPackLauncher.launch(arrayOf("application/json", "text/plain"))
+                    },
+                    packStatus = packStatus
                 )
                 Sheet.BOARDS -> BoardPickerPanel(vm)
                 Sheet.PARTS -> PartsBinPanel(vm)
                 Sheet.CHECKS -> ValidationPanel(vm)
                 Sheet.CODE -> CodePanel(vm)
                 Sheet.WORLD -> EnvironmentPanel(vm)
-                Sheet.AGENT -> AgentPanel()
+                Sheet.AGENT -> AgentPanel(vm)
                 null -> Unit
             }
         }
@@ -274,5 +315,29 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
             },
             dismissButton = { TextButton(onClick = { showRename = false }) { Text("Cancel") } }
         )
+    }
+}
+
+private fun shareBenchPack(context: Context, projectName: String, packJson: String): String? {
+    return try {
+        val dir = File(context.cacheDir, "packs").apply { mkdirs() }
+        val safeName = projectName
+            .lowercase()
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+            .ifBlank { "bench-pack" }
+        val file = File(dir, "$safeName.benchpack.json")
+        file.writeText(packJson, Charsets.UTF_8)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "$projectName — ESP32 bench pack")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send, "Share bench pack"))
+        null
+    } catch (e: Throwable) {
+        "Export failed: ${e.message ?: e}"
     }
 }

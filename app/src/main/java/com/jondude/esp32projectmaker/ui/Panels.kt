@@ -31,7 +31,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.jondude.esp32projectmaker.agent.HermesStatus
+import com.jondude.esp32projectmaker.agent.TranscriptEntry
 import com.jondude.esp32projectmaker.benchcore.BenchCoreStatus
+import com.jondude.esp32projectmaker.live.LiveSessionState
+import com.jondude.esp32projectmaker.live.LiveSessionStatus
+import com.jondude.esp32projectmaker.teach.LessonStep
+import com.jondude.esp32projectmaker.teach.SenseTheRoom
 import com.jondude.esp32projectmaker.runtime.RunLock
 import com.jondude.esp32projectmaker.runtime.RunState
 import androidx.compose.runtime.Composable
@@ -432,16 +442,458 @@ fun EnvironmentPanel(vm: AppViewModel) {
 }
 
 @Composable
-fun AgentPanel() {
-    Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-        Text("AI guide", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Phase 4: a Hermes-backed guide (your home stack) that sees this live project — board, parts, wires and check results — and helps you design, wire and debug. It will propose changes for you to apply with one tap; it never rewires silently.",
-            fontSize = 12.sp, color = Color.DarkGray
-        )
+private fun HermesStatusLine(status: HermesStatus, detail: String?) {
+    val (label, color) = when (status) {
+        HermesStatus.READY -> "Guide: ready" to Color(0xFF2E7D32)
+        HermesStatus.NOT_CONFIGURED -> "Guide: not configured" to Color(0xFF546E7A)
+        HermesStatus.BAD_TOKEN -> "Guide: bad token" to Color(0xFFB71C1C)
+        HermesStatus.UNREACHABLE -> "Guide: unreachable" to Color(0xFF8D6E63)
+        HermesStatus.CHECKING -> "Guide: checking…" to Color(0xFF1565C0)
+    }
+    val text = if (!detail.isNullOrBlank()) "$label — $detail" else label
+    Text(text, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = color)
+}
+
+@Composable
+fun AgentPanel(vm: AppViewModel) {
+    val project by vm.project.collectAsState()
+    val hermesStatus by vm.hermesStatus.collectAsState()
+    val hermesDetail by vm.hermesStatusDetail.collectAsState()
+    val transcript by vm.transcript.collectAsState()
+    val agentBusy by vm.agentBusy.collectAsState()
+    val canUndoAgent by vm.canUndoAgent.collectAsState()
+    val teachState by vm.teachState.collectAsState()
+    val teachMismatch by vm.teachBoardMismatch.collectAsState()
+    val liveSession by vm.liveSession.collectAsState()
+    val liveConfig by vm.liveSessionConfig.collectAsState()
+
+    var tokenDraft by remember { mutableStateOf("") }
+    var messageDraft by remember { mutableStateOf("") }
+    var liveAddressDraft by remember(liveConfig.address) { mutableStateOf(liveConfig.address) }
+    var liveTokenDraft by remember(liveConfig.token) { mutableStateOf(liveConfig.token) }
+
+    LaunchedEffect(Unit) {
+        vm.refreshHermes()
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())) {
+        // ------------------------------------------------------------ Section 1: Guide
+        Text("AI Guide", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(4.dp))
+        HermesStatusLine(hermesStatus, hermesDetail)
+        Spacer(Modifier.height(6.dp))
+
+        if (hermesStatus == HermesStatus.NOT_CONFIGURED || hermesStatus == HermesStatus.BAD_TOKEN) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFF3F6F9), RoundedCornerShape(8.dp))
+                    .padding(10.dp)
+            ) {
+                Text(
+                    "Enter your Nexus hub token once — Hermes credentials are provisioned automatically.",
+                    fontSize = 11.sp,
+                    color = Color.DarkGray
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = tokenDraft,
+                    onValueChange = { tokenDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text("Hub token", fontSize = 11.sp) }
+                )
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = {
+                        val trimmed = tokenDraft.trim()
+                        if (trimmed.isNotEmpty()) {
+                            vm.connectHermesWithHubToken(trimmed)
+                            tokenDraft = ""
+                        }
+                    },
+                    enabled = tokenDraft.isNotBlank() && !agentBusy
+                ) { Text("Connect") }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        val transcriptScroll = rememberScrollState()
+        LaunchedEffect(transcript.size) {
+            transcriptScroll.scrollTo(transcriptScroll.maxValue)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(240.dp)
+                .background(Color(0xFFF7F8FA), RoundedCornerShape(8.dp))
+                .padding(8.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(transcriptScroll),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (transcript.isEmpty()) {
+                    Text(
+                        "Ask the guide about your bench — place parts, wire circuits, write code, or explain checks. Every action is shown live, announced here, and undoable.",
+                        fontSize = 11.sp,
+                        color = Color.Gray
+                    )
+                } else {
+                    for (entry in transcript) {
+                        when (entry) {
+                            is TranscriptEntry.User -> Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFE3F2FD), RoundedCornerShape(6.dp))
+                                    .padding(8.dp)
+                            ) {
+                                Text("You", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0D47A1))
+                                Text(entry.text, fontSize = 12.sp)
+                            }
+                            is TranscriptEntry.AgentSaid -> Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFFFFFFF), RoundedCornerShape(6.dp))
+                                    .padding(8.dp)
+                            ) {
+                                Text("Guide", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A148C))
+                                Text(entry.text, fontSize = 12.sp)
+                            }
+                            is TranscriptEntry.AgentDid -> Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (entry.ok) Color(0xFFE8F5E9) else Color(0xFFFFEBEE),
+                                        RoundedCornerShape(6.dp)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (entry.ok) "🔧 ✓ ${entry.announcement}" else "🔧 ✗ ${entry.announcement}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (entry.ok) Color(0xFF1B5E20) else Color(0xFFB71C1C)
+                                )
+                            }
+                            is TranscriptEntry.Note -> Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFFFF8E1), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    entry.text,
+                                    fontSize = 11.sp,
+                                    fontStyle = FontStyle.Italic,
+                                    color = Color(0xFF5D4037)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (agentBusy) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text("Guide is thinking…", fontSize = 11.sp, color = Color.DarkGray)
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = messageDraft,
+                onValueChange = { messageDraft = it },
+                modifier = Modifier.weight(1f),
+                maxLines = 3,
+                textStyle = TextStyle(fontSize = 12.sp),
+                placeholder = { Text("Ask the guide…", fontSize = 12.sp) }
+            )
+            Button(
+                onClick = {
+                    val toSend = messageDraft.trim()
+                    if (toSend.isNotEmpty()) {
+                        messageDraft = ""
+                        vm.sendAgentMessage(toSend)
+                    }
+                },
+                enabled = hermesStatus == HermesStatus.READY && !agentBusy && messageDraft.isNotBlank()
+            ) { Text("Send") }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedButton(
+                onClick = { vm.undoLastAgentAction() },
+                enabled = canUndoAgent && !agentBusy,
+                modifier = Modifier.weight(1f)
+            ) { Text("Undo last agent action", fontSize = 11.sp) }
+            OutlinedButton(
+                onClick = { vm.refreshHermes() },
+                enabled = !agentBusy
+            ) { Text("Reconnect", fontSize = 11.sp) }
+        }
+
+        // ------------------------------------------------------------ Section 2: Teach
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider()
         Spacer(Modifier.height(10.dp))
-        OutlinedButton(onClick = {}, enabled = false) { Text("Ask the guide (Phase 4)") }
+
+        Text("Teach", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+
+        val activeTeach = teachState
+        if (activeTeach == null) {
+            val lesson = SenseTheRoom.lesson
+            val boardMatches = project.boardId == lesson.requiredBoardId
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFF3E5F5), RoundedCornerShape(8.dp))
+                    .padding(10.dp)
+            ) {
+                Text(lesson.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Spacer(Modifier.height(2.dp))
+                Text(lesson.summary, fontSize = 11.sp, color = Color.DarkGray)
+                Spacer(Modifier.height(8.dp))
+                if (boardMatches) {
+                    Button(onClick = { vm.startLesson(lesson) }) {
+                        Text("Start lesson")
+                    }
+                } else {
+                    Text(
+                        teachMismatch
+                            ?: "This lesson uses ${boardById(lesson.requiredBoardId).name}, but the open project uses ${boardById(project.boardId).name}.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF5D4037)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Button(onClick = { vm.startLessonOnFreshBoard(lesson) }) {
+                        Text("Open fresh DevKitC project")
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFF3E5F5), RoundedCornerShape(8.dp))
+                    .padding(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(activeTeach.lesson.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(activeTeach.progressLabel, fontSize = 11.sp, color = Color(0xFF4A148C))
+                }
+                if (!activeTeach.lastExplainAfter.isNullOrBlank() && !activeTeach.finished) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "What that block just did: ${activeTeach.lastExplainAfter}",
+                        fontSize = 11.sp,
+                        color = Color(0xFF1B5E20),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFFE8F5E9), RoundedCornerShape(6.dp))
+                            .padding(6.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                val step = activeTeach.currentStep
+                if (activeTeach.finished || step == null) {
+                    Text("Lesson complete!", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF1B5E20))
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Your bench stays right as you built it. Keep experimenting with the World sliders or ask the Guide to extend it.",
+                        fontSize = 11.sp,
+                        color = Color.DarkGray
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.startLesson(activeTeach.lesson) }) { Text("Restart") }
+                        OutlinedButton(onClick = { vm.exitLesson() }) { Text("Exit lesson") }
+                    }
+                } else {
+                    Text(step.title, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(step.instruction, fontSize = 12.sp, color = Color(0xFF263238))
+                    if (step is LessonStep.SetCode && step.explainBefore.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            step.explainBefore,
+                            fontSize = 11.sp,
+                            color = Color(0xFF37474F),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFFFFFFFF), RoundedCornerShape(6.dp))
+                                .padding(6.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (activeTeach.canDoForMe) {
+                            Button(
+                                onClick = { vm.doTeachStepForMe() },
+                                enabled = !agentBusy
+                            ) { Text("Do it for me", fontSize = 11.sp) }
+                        }
+                        if (step is LessonStep.Say || activeTeach.canTapNext) {
+                            val isLast = activeTeach.stepIndex + 1 >= activeTeach.totalSteps
+                            Button(
+                                onClick = { vm.nextTeachStep() },
+                                enabled = activeTeach.canTapNext
+                            ) { Text(if (isLast) "Finish" else "Next", fontSize = 11.sp) }
+                        }
+                        OutlinedButton(onClick = { vm.exitLesson() }) {
+                            Text("Exit lesson", fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ Section 3: Live session (Brief C)
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider()
+        Spacer(Modifier.height(10.dp))
+
+        LiveSessionSection(
+            state = liveSession,
+            addressDraft = liveAddressDraft,
+            onAddressChange = { liveAddressDraft = it },
+            tokenDraft = liveTokenDraft,
+            onTokenChange = { liveTokenDraft = it },
+            onStart = { vm.startLiveSession(liveAddressDraft, liveTokenDraft) },
+            onStop = { vm.stopLiveSession() },
+            onSave = { vm.saveLiveSessionSettings(liveAddressDraft, liveTokenDraft) }
+        )
+    }
+}
+
+@Composable
+private fun LiveSessionSection(
+    state: LiveSessionState,
+    addressDraft: String,
+    onAddressChange: (String) -> Unit,
+    tokenDraft: String,
+    onTokenChange: (String) -> Unit,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onSave: () -> Unit
+) {
+    val isActive = state.status == LiveSessionStatus.ON || state.status == LiveSessionStatus.CONNECTING
+    val (badgeLabel, badgeBg, badgeFg) = when (state.status) {
+        LiveSessionStatus.ON -> Triple("● ON", Color(0xFF2E7D32), Color.White)
+        LiveSessionStatus.CONNECTING -> Triple("CONNECTING…", Color(0xFF1565C0), Color.White)
+        LiveSessionStatus.ERROR -> Triple("ERROR", Color(0xFFB71C1C), Color.White)
+        LiveSessionStatus.OFF -> Triple("OFF", Color(0xFFE0E0E0), Color(0xFF424242))
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Live session", style = MaterialTheme.typography.titleMedium)
+        Box(
+            modifier = Modifier
+                .background(badgeBg, RoundedCornerShape(12.dp))
+                .padding(horizontal = 10.dp, vertical = 3.dp)
+        ) {
+            Text(badgeLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = badgeFg)
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    val statusLine = when (state.status) {
+        LiveSessionStatus.ON -> state.detail ?: "Live Helios session is ON — Helios can view and edit this open project."
+        LiveSessionStatus.CONNECTING -> state.detail ?: "Connecting to LiveRelay…"
+        LiveSessionStatus.ERROR -> state.detail ?: "Connection error"
+        LiveSessionStatus.OFF -> "Off — nothing connects until you start a session. Actions appear in the transcript above and are undoable."
+    }
+    Text(
+        statusLine,
+        fontSize = 11.sp,
+        fontWeight = if (state.status == LiveSessionStatus.ON || state.status == LiveSessionStatus.ERROR) FontWeight.Medium else FontWeight.Normal,
+        color = when (state.status) {
+            LiveSessionStatus.ON -> Color(0xFF1B5E20)
+            LiveSessionStatus.ERROR -> Color(0xFFB71C1C)
+            LiveSessionStatus.CONNECTING -> Color(0xFF1565C0)
+            LiveSessionStatus.OFF -> Color.Gray
+        }
+    )
+    Spacer(Modifier.height(8.dp))
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (state.status == LiveSessionStatus.ON) Color(0xFFE8F5E9) else Color(0xFFF3F6F9),
+                RoundedCornerShape(8.dp)
+            )
+            .padding(10.dp)
+    ) {
+        OutlinedTextField(
+            value = addressDraft,
+            onValueChange = onAddressChange,
+            enabled = !isActive,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+            label = { Text("Relay address", fontSize = 11.sp) }
+        )
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            value = tokenDraft,
+            onValueChange = onTokenChange,
+            enabled = !isActive,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            label = { Text("Relay token", fontSize = 11.sp) }
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isActive) {
+                Button(
+                    onClick = onStop,
+                    modifier = Modifier.weight(1f)
+                ) { Text("End session") }
+            } else {
+                Button(
+                    onClick = onStart,
+                    enabled = tokenDraft.isNotBlank(),
+                    modifier = Modifier.weight(1f)
+                ) { Text("Start session") }
+                OutlinedButton(
+                    onClick = onSave
+                ) { Text("Save", fontSize = 11.sp) }
+            }
+        }
     }
 }
 
@@ -449,7 +901,10 @@ fun AgentPanel() {
 fun ProjectMenuPanel(
     vm: AppViewModel,
     onNewProject: () -> Unit,
-    onRename: () -> Unit
+    onRename: () -> Unit,
+    onExportPack: () -> Unit = {},
+    onImportPack: () -> Unit = {},
+    packStatus: Pair<Boolean, String>? = null
 ) {
     val projects by vm.projects.collectAsState()
     val current by vm.project.collectAsState()
@@ -489,6 +944,30 @@ fun ProjectMenuPanel(
         Button(onClick = onNewProject, modifier = Modifier.fillMaxWidth()) { Text("New project") }
         Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = onRename, modifier = Modifier.fillMaxWidth()) { Text("Rename current project") }
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider()
+        Spacer(Modifier.height(8.dp))
+        Text("Bench packs", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(
+            "Share this project (board, parts, wires and code) as a single JSON file, or import one as a new project.",
+            fontSize = 11.sp, color = Color.Gray
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(onClick = onExportPack, modifier = Modifier.weight(1f)) { Text("Export bench pack") }
+            OutlinedButton(onClick = onImportPack, modifier = Modifier.weight(1f)) { Text("Import bench pack") }
+        }
+        if (packStatus != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                packStatus.second,
+                fontSize = 11.sp,
+                color = if (packStatus.first) Color(0xFF2E7D32) else Color(0xFFB71C1C)
+            )
+        }
         Spacer(Modifier.height(10.dp))
         HorizontalDivider()
         Spacer(Modifier.height(8.dp))

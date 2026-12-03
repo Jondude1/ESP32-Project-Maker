@@ -206,6 +206,40 @@ the bench and leads the experience so it can *teach*:
 - Hermes-backed (home stack); code help: explain, debug from
   console/Serial output, and generate Arduino or MicroPython code targeting
   the exact parts on the bench.
+- **Live Helios session (Jon, 2026-12-03):** a live-session bridge
+  so Jon can iterate with HELIOS — his main assistant, from his
+  normal chat — inside the app itself, in real time. When Jon has a
+  project open, the app can hold a live link (via the Nexus hub,
+  token-gated like the other hub routes) that lets Helios join the
+  open project. Over the link Helios gets the SAME tool surface as
+  the in-app agent: read the current project exactly as it sits on
+  Jon's screen, place/move/remove parts, add/remove wires, edit the
+  code, press Run, read back console output, pin states, and
+  validation results. Every change lands LIVE on Jon's screen as a
+  visible, announced, undoable agent action (the Phase 4 rules above
+  apply unchanged — no silent edits). The conversation stays where
+  Jon already talks to Helios (chat/voice); the app is the shared
+  workbench both are looking at: Jon describes the problem ("the LED
+  never lights", "this part is in the way"), Helios fixes it in the
+  open project in real time, Jon watches it change and runs it.
+  - Session rules: explicit and visible — Jon opens/approves the
+    live link from inside the app, an indicator shows while Helios
+    is connected, Jon can end it anytime; no background access
+    outside a live session. Project edits go through the app's own
+    state/autosave (single source of truth — the app on Jon's
+    device), so nothing forks.
+  - Scope honesty: this iterates PROJECTS in real time (parts,
+    wiring, code, runs). Fixes to the APP's own code still travel
+    the normal build → release → in-app-update loop (minutes, not
+    seconds) — but the live session also surfaces app bugs (Helios
+    sees the project + console state while Jon reproduces a
+    problem), which makes those fix cycles much shorter. It is not
+    hot-patching the APK.
+  - Synergy: the in-app agent (Hermes) and Helios share the same
+    project tool surface, so a fix started in chat can be continued
+    in-app and vice versa; Advanced Build (Phase 6) inherits the
+    live session — brainstorm/build/fix all happen on the same live
+    project.
 
 ## Iteration delivery (Jon's standing order, 2026-12-03)
 
@@ -330,7 +364,52 @@ Android would refuse the update; bump `versionCode` and `versionName` each time.
        SolidCraft parts and wire the real electronics.
     Continuity requirement: ONE project, shared across the brainstorm
     chat, the SolidCraft job, and the app; the app is where it comes
-    to life and is verified.
+    to life and is verified. Phase 6 inherits the **Live Helios
+    session** (see the Phase 4 agent section): brainstorm/build/fix
+    all happen on the same live project, with Helios able to join
+    the open project in real time.
+  - **Phase 6, final stage — Export & Flash via the Pi (Jon,
+    2026-12-03):** the app exports and flashes the code onto the real
+    boards THROUGH THE RASPBERRY PI — and it must be the EXACT code
+    that ran in the simulation in the app.
+    - **Exact-code guarantee:** the export package is generated from
+      the project's saved code as-simulated (MicroPython .py files
+      as-is; Arduino sketch + libraries declaration as-is), stamped
+      with the project version + a content hash, so the app can state
+      and verify "what's on the board is what you ran in the sim"
+      (hash recorded at flash time, shown in the project). No silent
+      edits between sim and flash — if a real-target compile needs a
+      change, it surfaces as a visible diff for Jon's approval, never
+      an invisible one.
+    - **Compile honesty:** Arduino sketches compile for the REAL
+      target on the home stack (Athena/Nexus, real Arduino
+      core/toolchain) from the exact same source — BenchCore's job
+      (Phase 3) is API compatibility so the same sketch builds both
+      places. MicroPython path: flash MicroPython firmware if needed,
+      then copy the exact .py files (main.py etc.) to the board.
+    - **Flash through the Pi:** the Raspberry Pi (Jon's bench Pi,
+      atlas-pi) is the flash station — boards plug into the Pi over
+      USB; the Pi runs the flasher (espflash/esptool; this route is
+      already PROVEN in Jon's house: 2026-12-02, Nexus compiled an
+      ESPHome firmware and the Pi flashed an ESP32 over
+      /dev/ttyUSB0 at 460800 baud, board came alive). App flow:
+      "Flash to board" in the app → package goes to the home stack →
+      Pi identifies the connected board (chip type, MAC, port) → app
+      shows WHAT board was found and asks Jon to confirm it's the
+      right one → flash → verify → the real board's Serial/boot
+      output streams back into the app, so the loop closes in the
+      same place the sim ran (sim behaviour vs real behaviour, side
+      by side in the project history).
+    - **Multi-board projects** (Fletcher: S3 body + XIAO eye) flash
+      board-by-board, the app tracking which board got which code —
+      Phase 6 projects need per-board code assignment in the project
+      model.
+    - **Safety:** never auto-flash an unidentified board; a flash is
+      a deliberate, confirmed action in the app (Jon taps Flash,
+      confirms the target board shown by name/MAC).
+    The full Phase 6 workflow, closed: brainstorm → SolidCraft parts
+    → come to life in the app → verify → export & flash via the Pi →
+    the real project runs the exact simulated code.
 - **Parked (post-Phase-4, not a commitment):** a format for user-contributed
   custom parts and boards. Board variant attributes (e.g. PSRAM/flash size on
   the ESP32-S3 boards) as per-project overrides are a low-priority note.

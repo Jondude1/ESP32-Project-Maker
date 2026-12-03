@@ -90,6 +90,8 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
     val tftPixels by vm.tftPixels.collectAsState()
     val runState by vm.runState.collectAsState()
     val neoColors by vm.neoPixelColors.collectAsState()
+    val agentHighlight by vm.highlight.collectAsState()
+    val agentPins = agentHighlight?.pins ?: emptySet()
     val board = boardById(project.boardId)
     val highlighted = remember(project, selectedPin, selectedWireId) { vm.highlightedNet() }
 
@@ -186,6 +188,7 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
                     board = board,
                     highlighted = highlighted,
                     selectedWireId = selectedWireId,
+                    agentWireId = agentHighlight?.wireId,
                     onTapWorld = { pt ->
                         val hit = nearestWire(project, board, pt)
                         if (hit != null) vm.tapWire(hit.id) else { vm.clearSelection(); selectedPartId = null }
@@ -202,7 +205,9 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
                             placed = placed,
                             selectedPin = selectedPin,
                             highlighted = highlighted,
+                            agentHighlightedPins = agentPins,
                             isSelected = selectedPartId == placed.instanceId,
+                            isAgentHighlighted = agentHighlight?.partInstanceId == placed.instanceId,
                             lit = ledLit[placed.instanceId] == true,
                             oledPixels = oledPixels[placed.instanceId],
                             tftPixels = tftPixels[placed.instanceId],
@@ -232,6 +237,7 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
                     y = project.boardY,
                     selectedPin = selectedPin,
                     highlighted = highlighted,
+                    agentHighlightedPins = agentPins,
                     onPinTap = { vm.tapPin(it) },
                     onDrag = { dx, dy -> vm.moveBoardBy(dx, dy) }
                 )
@@ -302,6 +308,7 @@ private fun WireLayer(
     board: BoardDef,
     highlighted: Set<PinRef>,
     selectedWireId: String?,
+    agentWireId: String?,
     onTapWorld: (Pt) -> Unit
 ) {
     Canvas(
@@ -317,16 +324,25 @@ private fun WireLayer(
             val a = pinWorldPos(project, board, w.from) ?: continue
             val b = pinWorldPos(project, board, w.to) ?: continue
             val c = wireControl(a, b)
-            val inNet = highlighted.isEmpty() || (w.from in highlighted && w.to in highlighted)
+            val isAgentHighlighted = w.id == agentWireId
+            val inNet = isAgentHighlighted || highlighted.isEmpty() || (w.from in highlighted && w.to in highlighted)
             val path = androidx.compose.ui.graphics.Path().apply {
                 moveTo(a.x, a.y)
                 quadraticBezierTo(c.x, c.y, b.x, b.y)
             }
+            if (isAgentHighlighted) {
+                drawPath(
+                    path = path,
+                    color = Color(0xFF00E5FF).copy(alpha = 0.55f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 14f)
+                )
+            }
             drawPath(
                 path = path,
-                color = hexColor(w.color).copy(alpha = if (inNet) 1f else 0.2f),
+                color = if (isAgentHighlighted) Color(0xFF00E5FF) else hexColor(w.color).copy(alpha = if (inNet) 1f else 0.2f),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(
                     width = when {
+                        isAgentHighlighted -> 8.5f
                         w.id == selectedWireId -> 8f
                         highlighted.isNotEmpty() && inNet -> 6f
                         else -> 3.5f
@@ -343,6 +359,7 @@ private fun PinDot(
     color: Color,
     selected: Boolean,
     highlighted: Boolean,
+    agentHighlighted: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -352,13 +369,31 @@ private fun PinDot(
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
+        if (agentHighlighted) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .background(Color(0xFF00E5FF).copy(alpha = 0.4f), CircleShape)
+            )
+        }
         Box(
             modifier = Modifier
-                .size(if (selected) 17.dp else 13.dp)
-                .background(color, CircleShape)
+                .size(
+                    when {
+                        agentHighlighted -> 18.dp
+                        selected -> 17.dp
+                        else -> 13.dp
+                    }
+                )
+                .background(if (agentHighlighted) Color(0xFF00E5FF) else color, CircleShape)
                 .border(
-                    width = if (selected || highlighted) 2.5.dp else 1.dp,
+                    width = when {
+                        agentHighlighted -> 3.dp
+                        selected || highlighted -> 2.5.dp
+                        else -> 1.dp
+                    },
                     color = when {
+                        agentHighlighted -> Color(0xFFFFFFFF)
                         selected -> Color(0xFFFFEB3B)
                         highlighted -> Color(0xFF80CBC4)
                         else -> Color(0xFFECEFF1)
@@ -376,6 +411,7 @@ private fun BoardView(
     y: Float,
     selectedPin: PinRef?,
     highlighted: Set<PinRef>,
+    agentHighlightedPins: Set<PinRef>,
     onPinTap: (PinRef) -> Unit,
     onDrag: (Float, Float) -> Unit
 ) {
@@ -415,6 +451,7 @@ private fun BoardView(
                 color = roleColor(pin.role),
                 selected = selectedPin == ref,
                 highlighted = ref in highlighted,
+                agentHighlighted = ref in agentHighlightedPins,
                 modifier = Modifier.offset(((pos.x - 12)).dp, ((pos.y - 12)).dp),
                 onClick = { onPinTap(ref) }
             )
@@ -444,7 +481,9 @@ private fun PartView(
     placed: PlacedPart,
     selectedPin: PinRef?,
     highlighted: Set<PinRef>,
+    agentHighlightedPins: Set<PinRef>,
     isSelected: Boolean,
+    isAgentHighlighted: Boolean,
     lit: Boolean,
     oledPixels: BooleanArray?,
     tftPixels: IntArray?,
@@ -465,9 +504,24 @@ private fun PartView(
             .offset((placed.x).dp, (placed.y).dp)
             .size(w.dp, h.dp)
             .background(Color(appearance.fill), RoundedCornerShape(6.dp))
+            .then(
+                if (isAgentHighlighted) {
+                    Modifier.background(Color(0xFF00E5FF).copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                } else {
+                    Modifier
+                }
+            )
             .border(
-                if (isSelected) 2.5.dp else 1.dp,
-                if (isSelected) Color(0xFFFFEB3B) else Color(0xFF78909C),
+                when {
+                    isAgentHighlighted -> 3.5.dp
+                    isSelected -> 2.5.dp
+                    else -> 1.dp
+                },
+                when {
+                    isAgentHighlighted -> Color(0xFF00E5FF)
+                    isSelected -> Color(0xFFFFEB3B)
+                    else -> Color(0xFF78909C)
+                },
                 RoundedCornerShape(6.dp)
             )
             .pointerInput(placed.instanceId) {
@@ -575,6 +629,7 @@ private fun PartView(
                 color = roleColor(pin.role),
                 selected = selectedPin == ref,
                 highlighted = ref in highlighted,
+                agentHighlighted = ref in agentHighlightedPins,
                 modifier = Modifier.offset(((pos.x - 12)).dp, ((pos.y - 12)).dp),
                 onClick = { onPinTap(ref) }
             )
