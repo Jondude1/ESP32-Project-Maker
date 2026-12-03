@@ -235,4 +235,144 @@ demo + Mosaico no-overlap, fitView, thumbnails 60/60 + 10/10, appearance match).
 signed with the permanent key (apksigner verify OK).
 
 ## Delivery
-(filled in after verification — see below)
+- **Commit:** remote `9287c0db182f87c76f0e866e2224d3bfd696f9e5` on `main` (parent = Phase 1 CI commit `b291506`). The local clone commit is `d1970f4` — the
+  helper re-creates the commit through the Git Data API with the same tree, so the hashes differ. Message: "Phase 2: MicroPython runtime, environment panel, layout fixes,
+  selector thumbnails, in-app updater (v0.2.0)". Pushed via `gh_push_tree.py` (277 changed files, ~11 min; the cpp tree is only 2.9 MB so no batching was needed).
+- **Tag:** `v0.2.0` → remote commit `9287c0d` (created through the GitHub refs API with the same credential helper).
+- **Actions:** run **47178556886** (Release workflow, tag v0.2.0) — **completed / success**; all steps green including Build debug APK (CI built the NDK .so) and Publish Release.
+- **Release:** https://github.com/Jondude1/ESP32-Project-Maker/releases/tag/v0.2.0 — asset `ESP32ProjectMaker-v0.2.0.apk` (17,668,634 bytes, uploaded), not draft/prerelease; `releases/latest` returns it.
+- **Remote-tree comparison:** remote `main` recursive tree vs the pre-push snapshot of the 291 pushed files, compared by git blob SHA-1 of file content: **291/291 identical, 0 missing, 0 extra, tree not truncated.**
+  Excluded as instructed: `app/build/`, `.gradle/`, `.kotlin/`, the working briefs/notes, `.cc-*.log`. Caveat: the helper pushes every changed file as mode 100644, so the two
+  `app/src/main/cpp/tools/*.sh` lose their executable bit remotely (not used by CI; `gradlew` was unchanged so keeps 755).
+- Note: the pushed copy of this report still shows the placeholder for this Delivery section (it had to be written before the push); this workspace copy is the filled-in one.
+
+---
+
+# v0.2.1 — bench geometry fix
+
+Jon's device verdict on v0.2.0: "very cramped, pins don't reach the whole board, nothing proportional, can't move the stacked parts."
+
+## One scale: `DP_PER_MM = 10.5`
+`BenchGeometry.DP_PER_MM = 10.5f` (brief allowed 10–11). Pin pitch = 2.54 mm × 10.5 = **26.67 dp** (≥ 26 dp; pin dots are 24 dp tap targets). Everything is now mm × DP_PER_MM:
+- **Boards** — `BoardDef.widthMm` / `lengthMm` (new, required). Rendered width = widthMm × 10.5. Height is derived from the pins: rows × 2.54 mm + two end margins, where
+  margin = (lengthMm − rows × 2.54)/2 clamped to 1–6 mm, so height ≈ lengthMm × 10.5 and pins span 0.86–0.88 of it (pin rows now run nearly end to end). `lengthMm` is the
+  pin-bearing **bench body** — the antenna keep-out overhang of the real PCBs is not drawn (that overhang is why a real DevKitC's 38 mm of pins is only ~75% of its 54 mm PCB).
+  Values: DevKitC V4 27.9×44, WROVER-KIT 27.9×44, NodeMCU-32S 25.5×55, S3-DevKitC-1 28.6×65, S2-Saola-1 28×59, C3-DevKitM-1 25.4×44, C6-DevKitC-1 28×53, H2-DevKitM-1 25.4×44, XIAO C3/S3 17.8×20.5.
+- **Parts** — `PartDef.widthUnits/heightUnits` → `widthMm/heightMm` (PartDef is code data; saved projects store only `partId`, so no save-format impact). All 60 parts re-sized (table below).
+- Consumers follow automatically (Workbench, `benchRects`, `fitView`, thumbnails); `WORLD_W/H` grown 1700×1150 → 2000×1650. XIAO boards (only ~187 dp wide) get a smaller title and no chip line so the title can't collide with the label columns.
+
+## Rendered size vs real (S3 DevKitC-1 board 28.6×65 mm)
+Zoom 1 = dp on the bench; "fit" = Mosaico's zoom-to-fit scale (0.55) in a 1280×800 dp viewport (printed by `GeometryTest`).
+
+| item | real mm | zoom 1 (dp) | fit 0.55 (dp) | ratio to board length (real → rendered) |
+|---|---|---|---|---|
+| S3 board | 28.6 × 65 | 300 × 682 | 165 × 375 | 1.00 |
+| PIR HC-SR501 | 32 × 24 | 336 × 252 | 184 × 138 | 0.49 → 0.49 (v0.2.0: ~0.15) |
+| NeoPixel strip segment | 120 × 10 | 1260 × 105 | 692 × 57 | 4.2× board width → 4.2× |
+| Battery tile | 30 × 30 | 315 × 315 | 173 × 173 | 0.46 → 0.46 |
+| Touch display (1.8" module, landscape) | 60 × 45 | 630 × 472 | 346 × 259 | 0.92 → 0.92 |
+
+Before: PIR was 102 dp wide next to a 230×~700 dp board (ratio ~0.15 vs real 0.49) and the fixed 230 dp board width ignored the real width entirely.
+
+## Both benches re-laid out
+Demo: board (40,40), DHT22 (420,40), OLED (680,40), resistor (420,420), LED (680,420), breadboard 830 (40,680) — closest pair ≈ 87 dp.
+Mosaico (PHASE2-MOSAICO arrangement): NeoPixel strip top (500,40); PIR (500,215), LDR (900,215), 10k (900,380) above the board; **board centre (500,540)**; display right (880,540);
+camera bottom right (900,1090); battery tile left (60,800); nothing behind the board; closest pair ≈ 60 dp. Wires unchanged.
+**Upgrade-in-place:** `Project.layoutVersion` (new, default 0) + `migrateShippedLayout()` in `ProjectStore.load()` re-lay saved `mosaico`/`demo` benches (wires, code and user-added parts untouched) —
+without it v0.2.1 installs would keep the old dp positions, which overlap the now-larger parts.
+
+## Why pass 2's non-overlap test passed while the device showed stacking — ROOT CAUSE
+**Mixed pixel / dp units in the renderer.** `Workbench` sized every board and part in dp (`.size(w.dp, h.dp)`) but *positioned* them with `Modifier.offset { IntOffset(x, y) }`, whose lambda is in
+**pixels**. The same applied to every pin dot and pin label (placed inside the board/part by px offset), and to the wire canvas (drawn in px from dp positions). On the Galaxy Tab (density ≈ 2–2.5)
+every position, pin dot and wire endpoint was therefore compressed to ~40–50% of the distance the dp sizes implied. That reproduces every symptom in Jon's notes:
+- parts that are 100 dp apart on paper sit ~45 dp apart and stack at the board's top right; the battery tile at x=40 px landed half behind the board;
+- the pin rows only filled the upper ~half of the tall board body ("pins don't reach the whole board") — the body was dp-tall, the pins were px-positioned;
+- the geometry tests could not see it: they computed everything in one unit (dp) and asserted non-overlap of declared rects, never the px/dp conversion the renderer applied; and `fitView` assumed dp
+  while the content was px, so fit-to-view framed the wrong area too.
+**Fix:** all placement is now dp (`Modifier.offset(x.dp, y.dp)` for board, parts, pin dots, labels); the wire canvas scales dp→px once (`scale(density, density)`) and taps are converted back
+(`tap / density`) so wire hit-testing matches. A regression test asserts `Workbench.kt` contains no pixel `IntOffset(` placement. (I verified by code reading + unit tests; I have no tablet here, so please eyeball it on the Tab.)
+
+Contributing / secondary findings (also fixed):
+1. **Saved benches keep old positions.** `firstBootProjects()` only runs with no `projects.json`; an in-place update keeps saved positions, which would now overlap the larger parts → `layoutVersion` migration above.
+2. **No minimum-gap assertion** (and rendered pin dots / labels extend past rects): new tests assert pairwise distance ≥ 40 dp at rendered sizes (actual min: demo ≈ 87, Mosaico ≈ 60).
+3. **Drag/z-order hardening.** Selecting never raised a part, and drag callbacks used a captured `placed.x + dx` inside a `pointerInput(instanceId)` block that never restarts (stale-closure risk).
+   Drags now go through `vm.movePartBy/moveBoardBy` (read the current position) with `rememberUpdatedState`.
+
+## Stacked-part dragging
+- Draw order (`partDrawOrder`): breadboards, board, then all other parts, the **selected part last** (raised); a selected breadboard stays under the parts. Each `PartView` keeps its own drag gesture.
+- **Long-press cycles** (`partsAt` + `nextInStack`): long-pressing a part selects the next part down the stack at that point (base z-order, wrapping), so a buried part can be selected, raised, then dragged.
+  Compose only delivers touches to the topmost sibling, hence the long-press is handled by the visible top part and resolves the whole stack by point. Run lock still blocks moves while running (banner explains).
+- Thumbnails bumped 56 → 64 dp (trivial, default parameter only).
+
+## Tests
+**74 run, 0 failed, 0 skipped** = 62 previous (none needed edits — they called the geometry functions rather than hard-coding sizes; the no-overlap tests still hold and gap tests were added alongside) + new `GeometryTest` 12:
+pin spacing ≥ 26 dp; all 10 boards (height ≈ lengthMm × k ±10%, pins span ≥ 85%, pins inside body); label room; all 60 parts in 5–170 mm; PIR/board ratio 0.35–0.65 (0.49) and strip wider than the board (4.2×);
+Demo + Mosaico pairwise distance ≥ 40 dp via `benchRects()`; Mosaico arrangement; rendered-size table; draw order; long-press cycling; saved-layout migration; dp-only placement guard. `:app:assembleDebug` green; versionCode 3 / versionName 0.2.1.
+
+## Part sizes (mm, W × H bench footprint = module body incl. headers/leads as sensible)
+Tiny parts get a footprint slightly larger than the bare body so their pin dots stay tappable (LED 8×12 not 6×9; resistor 15×5 incl. leads; servo 32×12 = SG90 body+ears; relay modules 17 mm/channel + 10, 36 tall).
+| part id | W×H mm |
+|---|---|
+| breadboard-830 | 165 × 55 |
+| breadboard-400 | 82 × 55 |
+| jumper-wires | 40 × 15 |
+| usb-cable | 35 × 12 |
+| mb102 | 55 × 35 |
+| battery-9v | 26 × 48 |
+| cell-18650 | 18 × 65 |
+| buck-converter | 43 × 21 |
+| resistor-220 | 15 × 5 |
+| resistor-1k | 15 × 5 |
+| resistor-4k7 | 15 × 5 |
+| resistor-10k | 15 × 5 |
+| pot-10k | 16 × 16 |
+| ldr | 8 × 10 |
+| capacitor-100uf | 8 × 12 |
+| diode-1n4007 | 12 × 5 |
+| transistor-2n2222 | 10 × 8 |
+| level-shifter-4ch | 15 × 18 |
+| pushbutton | 12 × 12 |
+| toggle-switch | 12 × 19 |
+| rotary-encoder | 32 × 20 |
+| keypad-4x4 | 69 × 77 |
+| joystick | 26 × 34 |
+| reed-switch | 20 × 6 |
+| dht11 | 16 × 26 |
+| dht22 | 16 × 26 |
+| bme280 | 16 × 14 |
+| ds18b20 | 10 × 14 |
+| pir-hcsr501 | 32 × 24 |
+| hc-sr04 | 45 × 20 |
+| mq2 | 32 × 22 |
+| soil-moisture | 23 × 98 |
+| ir-receiver | 18 × 24 |
+| rfid-rc522 | 60 × 40 |
+| mpu6050 | 21 × 16 |
+| led-red | 8 × 12 |
+| led-green | 8 × 12 |
+| led-blue | 8 × 12 |
+| led-yellow | 8 × 12 |
+| led-rgb | 10 × 14 |
+| neopixel-strip | 120 × 10 |
+| oled-ssd1306 | 27 × 27 |
+| tft-st7735 | 35 × 55 |
+| lcd-1602-i2c | 80 × 36 |
+| max7219-matrix | 32 × 32 |
+| 7seg-4digit | 42 × 24 |
+| buzzer-active | 12 × 12 |
+| buzzer-passive | 12 × 12 |
+| servo-sg90 | 32 × 12 |
+| stepper-28byj48 | 35 × 28 |
+| dc-motor | 25 × 20 |
+| l298n | 43 × 43 |
+| relay-1ch | 27 × 36 |
+| relay-2ch | 44 × 36 |
+| relay-4ch | 78 × 36 |
+| solenoid | 30 × 16 |
+| microsd-module | 42 × 24 |
+| battery-tile | 30 × 30 |
+| camera-ov2640-spi | 34 × 34 |
+| touch-display | 60 × 45 |
+
+## Delivery (v0.2.1)
+(filled in after push)

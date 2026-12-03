@@ -114,6 +114,7 @@ private val devkitcV4 = BoardDef(
     chip = "ESP32 (WROOM-32)",
     description = "The classic 30-pin ESP32 dev board. Dual-core Xtensa, Wi-Fi + Bluetooth, DAC on GPIO25/26.",
     railLimitMa = 500,
+    widthMm = 27.9f, lengthMm = 44f,
     pins = esp32Devkit30(wrover = false)
 )
 
@@ -123,6 +124,7 @@ private val wroverKit = BoardDef(
     chip = "ESP32 (WROVER, +PSRAM)",
     description = "WROVER module with 8 MB PSRAM. GPIO16/17 are consumed by PSRAM and are not usable.",
     railLimitMa = 500,
+    widthMm = 27.9f, lengthMm = 44f,
     pins = esp32Devkit30(wrover = true)
 )
 
@@ -132,6 +134,7 @@ private val nodemcu32s = BoardDef(
     chip = "ESP32 (WROOM-32)",
     description = "38-pin ESP32 board. Exposes the SD/flash pins (GPIO6–11) — they are wired to the flash chip and must not be used.",
     railLimitMa = 500,
+    widthMm = 25.5f, lengthMm = 55f,
     pins = buildList {
         add(rail(PinSide.LEFT, 0, "EN"))
         listOf(36, 39, 34, 35, 32, 33, 25, 26, 27, 14, 12, 13).forEachIndexed { i, g -> add(esp32Pin(g, PinSide.LEFT, i + 1)) }
@@ -183,6 +186,7 @@ private val s3Devkit = BoardDef(
     chip = "ESP32-S3 (WROOM-1)",
     description = "Dual-core S3 with vector instructions, native USB, and touch on GPIO1–14. No DAC.",
     railLimitMa = 500,
+    widthMm = 28.6f, lengthMm = 65f,
     pins = buildList {
         add(rail(PinSide.LEFT, 0, "3V3"))
         add(rail(PinSide.LEFT, 1, "EN"))
@@ -218,6 +222,7 @@ private val s2Saola = BoardDef(
     chip = "ESP32-S2 (WROVER)",
     description = "Single-core S2 with native USB, DAC on GPIO17/18 and touch. Wi-Fi only, no Bluetooth.",
     railLimitMa = 500,
+    widthMm = 28.0f, lengthMm = 59f,
     pins = buildList {
         add(rail(PinSide.LEFT, 0, "5V"))
         add(rail(PinSide.LEFT, 1, "GND"))
@@ -273,6 +278,7 @@ private val c3Devkit = BoardDef(
     chip = "ESP32-C3 (MINI-1)",
     description = "RISC-V single-core with Wi-Fi + BLE 5. Small GPIO count, native USB console.",
     railLimitMa = 500,
+    widthMm = 25.4f, lengthMm = 44f,
     pins = buildList {
         add(rail(PinSide.LEFT, 0, "EN"))
         add(rail(PinSide.LEFT, 1, "3V3"))
@@ -315,6 +321,7 @@ private val c6Devkit = BoardDef(
     chip = "ESP32-C6 (WROOM-1)",
     description = "RISC-V with Wi-Fi 6, BLE 5, Zigbee/Thread radios. Strapping pins: GPIO0/4/5/8/9/15.",
     railLimitMa = 500,
+    widthMm = 28.0f, lengthMm = 53f,
     pins = buildList {
         add(rail(PinSide.LEFT, 0, "3V3"))
         add(rail(PinSide.LEFT, 1, "EN"))
@@ -350,6 +357,7 @@ private val h2Devkit = BoardDef(
     chip = "ESP32-H2",
     description = "RISC-V with BLE 5 + 802.15.4 (Thread/Zigbee). No Wi-Fi. Strapping pins: GPIO8/9/25.",
     railLimitMa = 500,
+    widthMm = 25.4f, lengthMm = 44f,
     pins = buildList {
         add(rail(PinSide.LEFT, 0, "EN"))
         add(rail(PinSide.LEFT, 1, "3V3"))
@@ -379,6 +387,7 @@ private val xiaoC3 = BoardDef(
     chip = "ESP32-C3",
     description = "Tiny 11-pin XIAO board. D0–D10 map to GPIO2–10/20/21.",
     railLimitMa = 350,
+    widthMm = 17.8f, lengthMm = 20.5f,
     pins = buildList {
         val left = listOf(2 to "D0", 3 to "D1", 4 to "D2", 5 to "D3", 6 to "D4", 7 to "D5", 21 to "D6")
         left.forEachIndexed { i, (g, d) ->
@@ -401,6 +410,7 @@ private val xiaoS3 = BoardDef(
     chip = "ESP32-S3",
     description = "Tiny XIAO with the S3: native USB, D0–D10 map to GPIO1–9/43/44.",
     railLimitMa = 350,
+    widthMm = 17.8f, lengthMm = 20.5f,
     pins = buildList {
         val left = listOf(1 to "D0", 2 to "D1", 3 to "D2", 4 to "D3", 5 to "D4", 6 to "D5", 43 to "D6")
         left.forEachIndexed { i, (g, d) ->

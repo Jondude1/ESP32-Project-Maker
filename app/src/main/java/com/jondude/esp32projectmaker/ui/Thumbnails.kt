@@ -17,16 +17,16 @@ import com.jondude.esp32projectmaker.data.ShapeKind
 import com.jondude.esp32projectmaker.model.BoardDef
 import com.jondude.esp32projectmaker.model.PartDef
 
-/** Selector thumbnail of a part: bench colour/shape + a pin-dot strip, ~56 dp square. */
+/** Selector thumbnail of a part: bench colour/shape + a pin-dot strip, ~64 dp square. */
 @Composable
-fun PartThumbnail(def: PartDef, modifier: Modifier = Modifier, boxSize: Dp = 56.dp) {
+fun PartThumbnail(def: PartDef, modifier: Modifier = Modifier, boxSize: Dp = 64.dp) {
     val spec = remember(def.id) { partThumbSpec(def) }
     ThumbCanvas(spec, modifier, boxSize)
 }
 
 /** Selector thumbnail of a board: board fill colour, rounded rect, pin dots matching its pin sides. */
 @Composable
-fun BoardThumbnail(def: BoardDef, modifier: Modifier = Modifier, boxSize: Dp = 56.dp) {
+fun BoardThumbnail(def: BoardDef, modifier: Modifier = Modifier, boxSize: Dp = 64.dp) {
     val spec = remember(def.id) { boardThumbSpec(def) }
     ThumbCanvas(spec, modifier, boxSize)
 }

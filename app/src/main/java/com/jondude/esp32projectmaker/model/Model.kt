@@ -76,6 +76,10 @@ data class BoardDef(
     val description: String,
     /** What the board's 3.3 V regulator can reasonably supply to a project, mA. */
     val railLimitMa: Int = 500,
+    /** Real board width (across the two pin rows) in millimetres — the bench draws it at widthMm × DP_PER_MM. */
+    val widthMm: Float,
+    /** Real bench body length in millimetres (pin-bearing PCB, antenna keep-out not drawn). Pins span >= 85% of it. */
+    val lengthMm: Float,
     val pins: List<BoardPinDef>
 ) {
     fun pin(id: String): BoardPinDef? = pins.firstOrNull { it.id == id }
@@ -105,9 +109,9 @@ data class PartDef(
     val i2cAddress: Int? = null,
     /** True for servos/motors — things that must not hang off a 3.3 V rail. */
     val servoOrMotor: Boolean = false,
-    /** Default footprint on the bench, in bench units (1 unit ≈ pin spacing). */
-    val widthUnits: Float = 3f,
-    val heightUnits: Float = 2f,
+    /** Real module footprint on the bench, in millimetres (drawn at mm × DP_PER_MM). */
+    val widthMm: Float = 30f,
+    val heightMm: Float = 20f,
     val pins: List<PartPinDef> = emptyList()
 ) {
     fun pin(id: String): PartPinDef? = pins.firstOrNull { it.id == id }
@@ -146,7 +150,9 @@ data class Project(
     val parts: List<PlacedPart> = emptyList(),
     val wires: List<Wire> = emptyList(),
     /** MicroPython source for this bench. Defaults to empty so older saves still load. */
-    val microPythonCode: String = ""
+    val microPythonCode: String = "",
+    /** Bump-able layout generation of a shipped bench (0 = saved before the mm-scale rework); lets [migrateShippedLayout] re-lay old saves. */
+    val layoutVersion: Int = 0
 )
 
 /** The board always uses this instance id in a project. */

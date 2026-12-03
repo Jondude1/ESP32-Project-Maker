@@ -48,14 +48,15 @@ object DemoProject {
             boardX = 40f,
             boardY = 40f,
             parts = listOf(
-                // Spread out so nothing overlaps at the fitted zoom (positions only; wiring is unchanged).
-                PlacedPart("dht1", "dht22", 380f, 40f),
-                PlacedPart("oled1", "oled-ssd1306", 560f, 40f),
-                PlacedPart("res1", "resistor-220", 380f, 300f),
-                PlacedPart("led1", "led-red", 560f, 300f),
-                PlacedPart("bb1", "breadboard-830", 330f, 480f)
+                // Real-mm scale (DP_PER_MM): the DevKitC is ~293×462 dp; every neighbour is >= 60 dp clear of the others.
+                PlacedPart("dht1", "dht22", 420f, 40f),
+                PlacedPart("oled1", "oled-ssd1306", 680f, 40f),
+                PlacedPart("res1", "resistor-220", 420f, 420f),
+                PlacedPart("led1", "led-red", 680f, 420f),
+                PlacedPart("bb1", "breadboard-830", 40f, 680f)
             ),
-            wires = wires
+            wires = wires,
+            layoutVersion = SHIPPED_LAYOUT_VERSION
         )
     }
 }

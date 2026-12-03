@@ -25,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,12 +38,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import com.jondude.esp32projectmaker.runtime.RunLock
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jondude.esp32projectmaker.data.ShapeKind
@@ -63,8 +64,8 @@ import com.jondude.esp32projectmaker.runtime.RunState
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-private const val WORLD_W = 1700f
-private const val WORLD_H = 1150f
+private const val WORLD_W = 2000f
+private const val WORLD_H = 1650f
 
 fun hexColor(hex: String): Color =
     Color(0xFF000000L or hex.removePrefix("#").toLong(16))
@@ -190,31 +191,41 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
                         if (hit != null) vm.tapWire(hit.id) else { vm.clearSelection(); selectedPartId = null }
                     }
                 )
-                // Bench-category parts (breadboards) render underneath everything.
-                val sorted = project.parts.sortedBy { if (partById(it.partId)?.category == "Bench") 0 else 1 }
-                for (placed in sorted) {
-                    val def = partById(placed.partId) ?: continue
-                    PartView(
-                        def = def,
-                        placed = placed,
-                        selectedPin = selectedPin,
-                        highlighted = highlighted,
-                        isSelected = selectedPartId == placed.instanceId,
-                        lit = ledLit[placed.instanceId] == true,
-                        oledPixels = oledPixels[placed.instanceId],
-                        tftPixels = tftPixels[placed.instanceId],
-                        neoColors = neoColors[placed.instanceId],
-                        onTouch = { x, y -> vm.touchDisplay(x, y) },
-                        touchActive = def.id == "touch-display" && runState == RunState.RUNNING,
-                        onPinTap = { vm.tapPin(it); selectedPartId = null },
-                        onBodyTap = {
-                            // Pushbuttons: tap = press (instead of select); everything else selects.
-                            if (def.id == "pushbutton") vm.pressButton(placed.instanceId)
-                            else { selectedPartId = placed.instanceId; vm.clearSelection() }
-                        },
-                        onDrag = { dx, dy -> vm.movePart(placed.instanceId, placed.x + dx, placed.y + dy) }
-                    )
+                // Back to front: breadboards, the board, then every other part with the selected one last, so a
+                // selected (even buried) part is raised and its own drag gesture is reachable.
+                val ordered = partDrawOrder(project.parts, selectedPartId)
+                val partViews: @Composable (List<PlacedPart>) -> Unit = { list ->
+                    for (placed in list) {
+                        val def = partById(placed.partId) ?: continue
+                        PartView(
+                            def = def,
+                            placed = placed,
+                            selectedPin = selectedPin,
+                            highlighted = highlighted,
+                            isSelected = selectedPartId == placed.instanceId,
+                            lit = ledLit[placed.instanceId] == true,
+                            oledPixels = oledPixels[placed.instanceId],
+                            tftPixels = tftPixels[placed.instanceId],
+                            neoColors = neoColors[placed.instanceId],
+                            onTouch = { x, y -> vm.touchDisplay(x, y) },
+                            touchActive = def.id == "touch-display" && runState == RunState.RUNNING,
+                            onPinTap = { vm.tapPin(it); selectedPartId = null },
+                            onBodyTap = {
+                                // Pushbuttons: tap = press (instead of select); everything else selects.
+                                if (def.id == "pushbutton") vm.pressButton(placed.instanceId)
+                                else { selectedPartId = placed.instanceId; vm.clearSelection() }
+                            },
+                            onLongPress = { local ->
+                                // Long-press cycles selection through every part stacked under the finger (top first).
+                                // The stack uses the base order (selection ignored) so raising the selected part can't reshuffle the cycle.
+                                val stack = partsAt(project.parts, null, placed.x + local.x, placed.y + local.y)
+                                nextInStack(stack, selectedPartId)?.let { selectedPartId = it.instanceId; vm.clearSelection() }
+                            },
+                            onDrag = { dx, dy -> vm.movePartBy(placed.instanceId, dx, dy) }
+                        )
+                    }
                 }
+                partViews(ordered.filter { partById(it.partId)?.category == "Bench" })
                 BoardView(
                     board = board,
                     x = project.boardX,
@@ -222,8 +233,9 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
                     selectedPin = selectedPin,
                     highlighted = highlighted,
                     onPinTap = { vm.tapPin(it) },
-                    onDrag = { dx, dy -> vm.moveBoard(project.boardX + dx, project.boardY + dy) }
+                    onDrag = { dx, dy -> vm.moveBoardBy(dx, dy) }
                 )
+                partViews(ordered.filter { partById(it.partId)?.category != "Bench" })
             }
         }
     }
@@ -296,9 +308,11 @@ private fun WireLayer(
         modifier = Modifier
             .size(WORLD_W.dp, WORLD_H.dp)
             .pointerInput(project) {
-                detectTapGestures { tap -> onTapWorld(Pt(tap.x, tap.y)) }
+                detectTapGestures { tap -> onTapWorld(Pt(tap.x / density, tap.y / density)) }  // px -> bench dp
             }
     ) {
+        // Bench positions are dp; this canvas draws in px, so scale once (every other bench element is placed in dp).
+        scale(density, density, Offset.Zero) {
         for (w in project.wires) {
             val a = pinWorldPos(project, board, w.from) ?: continue
             val b = pinWorldPos(project, board, w.to) ?: continue
@@ -319,6 +333,7 @@ private fun WireLayer(
                     }
                 )
             )
+        }
         }
     }
 }
@@ -365,26 +380,30 @@ private fun BoardView(
     onDrag: (Float, Float) -> Unit
 ) {
     val (w, h) = BenchGeometry.boardSize(board)
+    val dragCallback by rememberUpdatedState(onDrag)
     val appearance = boardAppearance(board)
     Box(
         modifier = Modifier
-            .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+            .offset((x).dp, (y).dp)
             .size(w.dp, h.dp)
             .background(Color(appearance.fill), RoundedCornerShape(10.dp))
             .border(2.dp, Color(0xFF90A4AE), RoundedCornerShape(10.dp))
             .pointerInput(board.id) {
                 detectDragGestures { change, amount ->
                     change.consume()
-                    onDrag(amount.x, amount.y)
+                    dragCallback(amount.x, amount.y)
                 }
             }
     ) {
+        // Narrow boards (XIAO) have little room between the two label columns: smaller title, no chip line.
+        val narrow = w < 220f
         Text(
             board.name,
-            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp)
+            color = Color.White, fontSize = if (narrow) 8.sp else 13.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = if (narrow) 1.dp else 6.dp)
         )
-        Text(
+        if (!narrow) Text(
             board.chip,
             color = Color(0xFFB0BEC5), fontSize = 10.5.sp,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 22.dp)
@@ -396,7 +415,7 @@ private fun BoardView(
                 color = roleColor(pin.role),
                 selected = selectedPin == ref,
                 highlighted = ref in highlighted,
-                modifier = Modifier.offset { IntOffset((pos.x - 12).roundToInt(), (pos.y - 12).roundToInt()) },
+                modifier = Modifier.offset(((pos.x - 12)).dp, ((pos.y - 12)).dp),
                 onClick = { onPinTap(ref) }
             )
             // Fixed-width label boxes inside the board edge: left labels start after the pin, right labels end before it.
@@ -404,7 +423,7 @@ private fun BoardView(
             val labelX = if (left) pos.x + 14 else pos.x - 14 - BenchGeometry.LABEL_WIDTH
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(labelX.roundToInt(), (pos.y - 8).roundToInt()) }
+                    .offset((labelX).dp, ((pos.y - 8)).dp)
                     .size(BenchGeometry.LABEL_WIDTH.dp, 16.dp),
                 contentAlignment = if (left) Alignment.CenterStart else Alignment.CenterEnd
             ) {
@@ -434,13 +453,16 @@ private fun PartView(
     touchActive: Boolean,
     onPinTap: (PinRef) -> Unit,
     onBodyTap: () -> Unit,
+    onLongPress: (Offset) -> Unit,
     onDrag: (Float, Float) -> Unit
 ) {
     val (w, h) = BenchGeometry.partSize(def)
+    val dragCallback by rememberUpdatedState(onDrag)
+    val longPressCallback by rememberUpdatedState(onLongPress)
     val appearance = appearanceFor(def)
     Box(
         modifier = Modifier
-            .offset { IntOffset(placed.x.roundToInt(), placed.y.roundToInt()) }
+            .offset((placed.x).dp, (placed.y).dp)
             .size(w.dp, h.dp)
             .background(Color(appearance.fill), RoundedCornerShape(6.dp))
             .border(
@@ -451,8 +473,11 @@ private fun PartView(
             .pointerInput(placed.instanceId) {
                 detectDragGestures { change, amount ->
                     change.consume()
-                    onDrag(amount.x, amount.y)
+                    dragCallback(amount.x, amount.y)
                 }
+            }
+            .pointerInput(placed.instanceId) {
+                detectTapGestures(onLongPress = { longPressCallback(it) })
             }
             .clickable { onBodyTap() }
             .then(
@@ -550,17 +575,17 @@ private fun PartView(
                 color = roleColor(pin.role),
                 selected = selectedPin == ref,
                 highlighted = ref in highlighted,
-                modifier = Modifier.offset { IntOffset((pos.x - 12).roundToInt(), (pos.y - 12).roundToInt()) },
+                modifier = Modifier.offset(((pos.x - 12)).dp, ((pos.y - 12)).dp),
                 onClick = { onPinTap(ref) }
             )
             // Pin labels hug the inside edge near their pin.
             val labelOffset = when (pin.side) {
-                PinSide.BOTTOM -> IntOffset((pos.x - 14).roundToInt(), (pos.y - 26).roundToInt())
-                PinSide.TOP -> IntOffset((pos.x - 14).roundToInt(), (pos.y + 14).roundToInt())
-                PinSide.LEFT -> IntOffset((pos.x + 13).roundToInt(), (pos.y - 7).roundToInt())
-                PinSide.RIGHT -> IntOffset((pos.x - 41).roundToInt(), (pos.y - 7).roundToInt())
+                PinSide.BOTTOM -> Pt(pos.x - 14, pos.y - 26)
+                PinSide.TOP -> Pt(pos.x - 14, pos.y + 14)
+                PinSide.LEFT -> Pt(pos.x + 13, pos.y - 7)
+                PinSide.RIGHT -> Pt(pos.x - 41, pos.y - 7)
             }
-            Box(modifier = Modifier.offset { labelOffset }) {
+            Box(modifier = Modifier.offset(labelOffset.x.dp, labelOffset.y.dp)) {
                 Text(pin.label, color = Color(0xFFECEFF1), fontSize = 7.sp)
             }
         }

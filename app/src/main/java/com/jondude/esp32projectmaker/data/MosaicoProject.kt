@@ -87,19 +87,22 @@ object MosaicoProject {
             id = ID,
             name = "Mosaico — ESP32-S3 modular demo",
             boardId = board.id,
-            boardX = 200f,
-            boardY = 40f,
+            boardX = 500f,
+            boardY = 540f,
             parts = listOf(
-                PlacedPart("screen", "touch-display", 460f, 60f),   // the core's screen, right of the board
-                PlacedPart("pir", "pir-hcsr501", 700f, 60f),        // interaction cluster, top right
-                PlacedPart("ldr", "ldr", 860f, 60f),
-                PlacedPart("rdiv", "resistor-10k", 860f, 160f),
-                PlacedPart("strip", "neopixel-strip", 700f, 200f),
-                PlacedPart("cam", "camera-ov2640-spi", 560f, 470f), // camera, bottom right
-                PlacedPart("bat", "battery-tile", 40f, 640f)        // power tile, bottom left
+                // Real-mm scale: core board centre, display right, interaction cluster on top, camera bottom right,
+                // battery tile left; nothing behind the board and >= 60 dp between neighbours.
+                PlacedPart("strip", "neopixel-strip", 500f, 40f),
+                PlacedPart("pir", "pir-hcsr501", 500f, 215f),
+                PlacedPart("ldr", "ldr", 900f, 215f),
+                PlacedPart("rdiv", "resistor-10k", 900f, 380f),
+                PlacedPart("screen", "touch-display", 880f, 540f),
+                PlacedPart("cam", "camera-ov2640-spi", 900f, 1090f),
+                PlacedPart("bat", "battery-tile", 60f, 800f)
             ),
             wires = wires,
-            microPythonCode = MosaicoScript.MICROPYTHON
+            microPythonCode = MosaicoScript.MICROPYTHON,
+            layoutVersion = SHIPPED_LAYOUT_VERSION
         )
     }
 }

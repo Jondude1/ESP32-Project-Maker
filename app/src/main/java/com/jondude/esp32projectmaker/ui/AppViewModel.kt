@@ -306,6 +306,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update(p.copy(parts = p.parts.map { if (it.instanceId == instanceId) it.copy(x = x, y = y) else it }))
     }
 
+    /** Delta moves read the CURRENT position, so a drag gesture never applies a stale captured x/y. */
+    fun movePartBy(instanceId: String, dx: Float, dy: Float) {
+        val cur = _project.value.parts.firstOrNull { it.instanceId == instanceId } ?: return
+        movePart(instanceId, cur.x + dx, cur.y + dy)
+    }
+
+    fun moveBoardBy(dx: Float, dy: Float) {
+        val p = _project.value
+        moveBoard(p.boardX + dx, p.boardY + dy)
+    }
+
     fun moveBoard(x: Float, y: Float) {
         if (!canEdit()) return
         update(_project.value.copy(boardX = x, boardY = y))

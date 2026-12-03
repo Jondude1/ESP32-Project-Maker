@@ -11,31 +11,48 @@ data class Pt(val x: Float, val y: Float)
 /**
  * Bench layout math, shared by the renderer and hit-testing so a pin is
  * always exactly where it is drawn. Bench units are dp at zoom = 1.
+ *
+ * ONE scale drives everything: [DP_PER_MM]. Boards, parts and pin spacing are all real millimetres times it,
+ * so a PIR module really is about half the length of a DevKit on screen.
  */
 object BenchGeometry {
-    const val UNIT = 34f
-    const val PIN_SPACING = 30f
-    /** Wide enough for two label columns (10.5sp, up to ~8 chars) either side of the board name. */
-    const val BOARD_WIDTH = 230f
+    /** dp per real millimetre. 2.54 mm pin pitch -> 26.67 dp, comfortably above the 24 dp pin tap target. */
+    const val DP_PER_MM = 10.5f
+    const val PITCH_MM = 2.54f
+    const val PIN_SPACING = PITCH_MM * DP_PER_MM
     const val LABEL_WIDTH = 64f
-    const val BOARD_HEADER = 34f
+    /** Narrowest end margin (mm) above the first / below the last pin row. */
+    const val MIN_END_MARGIN_MM = 1.0f
+    const val MAX_END_MARGIN_MM = 6.0f
 
-    fun boardSize(board: BoardDef): Pair<Float, Float> {
-        val rows = maxOf(board.pinsOn(PinSide.LEFT).size, board.pinsOn(PinSide.RIGHT).size)
-        return BOARD_WIDTH to (BOARD_HEADER * 2 + rows * PIN_SPACING)
-    }
+    fun mm(v: Float) = v * DP_PER_MM
+
+    fun boardRows(board: BoardDef) = maxOf(board.pinsOn(PinSide.LEFT).size, board.pinsOn(PinSide.RIGHT).size,
+        (board.pins.filter { it.side == PinSide.LEFT || it.side == PinSide.RIGHT }.maxOfOrNull { it.index } ?: -1) + 1)
+
+    /** End margin (mm) so that pins + margins fill the board's real length. */
+    fun endMarginMm(board: BoardDef): Float =
+        ((board.lengthMm - boardRows(board) * PITCH_MM) / 2f).coerceIn(MIN_END_MARGIN_MM, MAX_END_MARGIN_MM)
+
+    fun boardWidth(board: BoardDef) = mm(board.widthMm)
+
+    /** Width x height in dp; height is derived from the pins (rows x pitch + end margins). */
+    fun boardSize(board: BoardDef): Pair<Float, Float> =
+        boardWidth(board) to mm(boardRows(board) * PITCH_MM + 2 * endMarginMm(board))
 
     fun boardPinPos(board: BoardDef, pin: BoardPinDef, bx: Float, by: Float): Pt {
-        val y = by + BOARD_HEADER + pin.index * PIN_SPACING + PIN_SPACING / 2f
+        val top = mm(endMarginMm(board))
+        val y = by + top + pin.index * PIN_SPACING + PIN_SPACING / 2f
+        val w = boardWidth(board)
         return when (pin.side) {
             PinSide.LEFT -> Pt(bx, y)
-            PinSide.RIGHT -> Pt(bx + BOARD_WIDTH, y)
-            PinSide.TOP -> Pt(bx + BOARD_HEADER + pin.index * PIN_SPACING, by)
-            PinSide.BOTTOM -> Pt(bx + BOARD_HEADER + pin.index * PIN_SPACING, by + boardSize(board).second)
+            PinSide.RIGHT -> Pt(bx + w, y)
+            PinSide.TOP -> Pt(bx + top + pin.index * PIN_SPACING, by)
+            PinSide.BOTTOM -> Pt(bx + top + pin.index * PIN_SPACING, by + boardSize(board).second)
         }
     }
 
-    fun partSize(part: PartDef): Pair<Float, Float> = (part.widthUnits * UNIT) to (part.heightUnits * UNIT)
+    fun partSize(part: PartDef): Pair<Float, Float> = mm(part.widthMm) to mm(part.heightMm)
 
     fun partPinPos(part: PartDef, pin: PartPinDef, px: Float, py: Float): Pt {
         val (w, h) = partSize(part)
@@ -53,6 +70,13 @@ object BenchGeometry {
 /** Axis-aligned bench rectangle, in bench units (dp at zoom 1). */
 data class BenchRect(val x: Float, val y: Float, val w: Float, val h: Float) {
     fun overlaps(o: BenchRect) = x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h
+
+    /** Shortest gap between the two rectangles' edges (0 when they touch or overlap). */
+    fun distanceTo(o: BenchRect): Float {
+        val dx = maxOf(0f, maxOf(x - (o.x + o.w), o.x - (x + w)))
+        val dy = maxOf(0f, maxOf(y - (o.y + o.h), o.y - (y + h)))
+        return kotlin.math.sqrt(dx * dx + dy * dy)
+    }
 }
 
 /** Board + every placed part, as rectangles. */
@@ -66,6 +90,42 @@ fun benchRects(project: com.jondude.esp32projectmaker.model.Project): List<Bench
         }
     }
     return listOf(BenchRect(project.boardX, project.boardY, bw, bh)) + parts
+}
+
+/** Bench-category parts (breadboards) always sit under everything else. */
+private fun isBenchPart(p: com.jondude.esp32projectmaker.model.PlacedPart) =
+    com.jondude.esp32projectmaker.data.partById(p.partId)?.category == "Bench"
+
+/**
+ * Draw order, back to front: breadboards, then every other part; within each layer the selected part is last (on top),
+ * so selecting a buried part raises it and its own drag gesture is reachable.
+ */
+fun partDrawOrder(
+    parts: List<com.jondude.esp32projectmaker.model.PlacedPart>, selectedId: String?
+): List<com.jondude.esp32projectmaker.model.PlacedPart> {
+    fun layer(l: List<com.jondude.esp32projectmaker.model.PlacedPart>) =
+        l.filter { it.instanceId != selectedId } + l.filter { it.instanceId == selectedId }
+    val (bench, rest) = parts.partition { isBenchPart(it) }
+    return layer(bench) + layer(rest)
+}
+
+/** Every part whose rectangle contains bench point ([x], [y]), topmost first. */
+fun partsAt(
+    parts: List<com.jondude.esp32projectmaker.model.PlacedPart>, selectedId: String?, x: Float, y: Float
+): List<com.jondude.esp32projectmaker.model.PlacedPart> =
+    partDrawOrder(parts, selectedId).asReversed().filter { p ->
+        val def = com.jondude.esp32projectmaker.data.partById(p.partId) ?: return@filter false
+        val (w, h) = BenchGeometry.partSize(def)
+        x >= p.x && x <= p.x + w && y >= p.y && y <= p.y + h
+    }
+
+/** Long-press cycling: the part after the selected one in [stack] (wrapping), or the top part when nothing in it is selected. */
+fun nextInStack(
+    stack: List<com.jondude.esp32projectmaker.model.PlacedPart>, selectedId: String?
+): com.jondude.esp32projectmaker.model.PlacedPart? {
+    if (stack.isEmpty()) return null
+    val i = stack.indexOfFirst { it.instanceId == selectedId }
+    return if (i < 0) stack[0] else stack[(i + 1) % stack.size]
 }
 
 /** Zoom-to-fit result: scale plus translation in px (the bench transforms with origin 0,0). */

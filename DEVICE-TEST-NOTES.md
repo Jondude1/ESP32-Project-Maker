@@ -46,3 +46,30 @@ S3 pin map, must pass validation clean. Demo MicroPython: status/home view
 on screen, PIR motion lights WS2812s + flags motion on screen, light sensor
 drives LED color/brightness; simple commented code. Folded into Phase 2 as
 ship requirement or immediate next iteration; per-iteration GitHub rule applies.
+
+## 2026-12-03 — Jon device test v0.2.0, Galaxy Tab: runtime WORKS, geometry still wrong
+WIN: MicroPython runs on device — console streaming "MOSAICO light=49%
+motion=no leds=soft", run-lock banner live, Mosaico is the first-boot demo,
+selector thumbnails render.
+FAIL (Jon): "still very cramped, pins don't reach the whole board, nothing
+is proportional, can't move the parts stacked on one another."
+- Board renders as a huge tall slab; parts render tiny — no shared scale
+  (board widened to 230dp in Pass 2 while part sizes stayed small).
+- Pin rows occupy only the upper portion of the S3 board body; board height
+  is not derived from pin count/spacing.
+- Mosaico parts stack at board top-right (PIR/resistor/NeoPixel/camera);
+  battery tile half-hidden behind board — despite the bbox no-overlap test.
+- "Can't move" is partly the run lock (by design, code was running), but
+  shipped layouts must not stack, and drag on overlapped parts when stopped
+  must be verified.
+=> v0.2.1 iteration briefed to the builder: one real-world scale for board +
+parts, board height from pin rows, Mosaico re-spaced, geometry tests at
+rendered sizes.
+
+## 2026-12-03 — Jon: "Then move on to phase 3"
+Sequence locked: v0.2.0 delivery -> v0.2.1 geometry fix -> Phase 3 (v0.3.0).
+Phase 3 = BenchCore on Athena (real C++ compile+run vs simulated Arduino core,
+WebSocket pin/Serial streaming both ways) + Arduino editor/monitor in app +
+libraries-by-name with an honest supported list + both demos ported to sketches.
+Athena rules restated to builder: SSH/full access granted, NEVER restart the
+machine, elevation needs = blocker for Jon, service auto-starts in his user context.
