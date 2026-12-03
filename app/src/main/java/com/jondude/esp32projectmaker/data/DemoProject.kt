@@ -48,11 +48,12 @@ object DemoProject {
             boardX = 40f,
             boardY = 40f,
             parts = listOf(
-                PlacedPart("bb1", "breadboard-830", 400f, 40f),
-                PlacedPart("dht1", "dht22", 440f, 110f),
-                PlacedPart("oled1", "oled-ssd1306", 620f, 110f),
-                PlacedPart("res1", "resistor-220", 440f, 330f),
-                PlacedPart("led1", "led-red", 580f, 330f)
+                // Spread out so nothing overlaps at the fitted zoom (positions only; wiring is unchanged).
+                PlacedPart("dht1", "dht22", 380f, 40f),
+                PlacedPart("oled1", "oled-ssd1306", 560f, 40f),
+                PlacedPart("res1", "resistor-220", 380f, 300f),
+                PlacedPart("led1", "led-red", 560f, 300f),
+                PlacedPart("bb1", "breadboard-830", 330f, 480f)
             ),
             wires = wires
         )

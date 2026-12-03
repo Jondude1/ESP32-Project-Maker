@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -29,10 +30,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
+import com.jondude.esp32projectmaker.runtime.RunLock
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -51,6 +59,7 @@ import com.jondude.esp32projectmaker.model.PinSide
 import com.jondude.esp32projectmaker.model.PlacedPart
 import com.jondude.esp32projectmaker.model.Project
 import com.jondude.esp32projectmaker.model.Wire
+import com.jondude.esp32projectmaker.runtime.RunState
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -75,11 +84,26 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
     val project by vm.project.collectAsState()
     val selectedPin by vm.selectedPin.collectAsState()
     val selectedWireId by vm.selectedWireId.collectAsState()
+    val ledLit by vm.ledLit.collectAsState()
+    val oledPixels by vm.oledPixels.collectAsState()
+    val tftPixels by vm.tftPixels.collectAsState()
+    val runState by vm.runState.collectAsState()
+    val neoColors by vm.neoPixelColors.collectAsState()
     val board = boardById(project.boardId)
     val highlighted = remember(project, selectedPin, selectedWireId) { vm.highlightedNet() }
 
     var scale by remember { mutableFloatStateOf(0.85f) }
     var offset by remember { mutableStateOf(Offset(10f, 10f)) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current.density
+    // Zoom-to-fit once per project open (keyed by project id + part count); manual pan/zoom is left alone afterwards.
+    LaunchedEffect(project.id, project.parts.size, viewport != IntSize.Zero) {
+        if (viewport != IntSize.Zero) {
+            val f = fitView(benchRects(project), viewport.width.toFloat(), viewport.height.toFloat(), density)
+            scale = f.scale
+            offset = Offset(f.offsetX, f.offsetY)
+        }
+    }
     var selectedPartId by remember { mutableStateOf<String?>(null) }
 
     Column(modifier = modifier) {
@@ -91,6 +115,10 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
             val selectedWire = project.wires.firstOrNull { it.id == selectedWireId }
             val selectedPart = project.parts.firstOrNull { it.instanceId == selectedPartId }
             when {
+                !RunLock.canEdit(runState) -> Text(
+                    RunLock.MESSAGE,
+                    color = Color(0xFFFFCC80), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
+                )
                 selectedPin != null -> Text(
                     "Wiring from ${pinDisplayName(project, board, selectedPin!!)} — tap another pin to connect, or tap it again to cancel.",
                     color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f)
@@ -128,9 +156,10 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
                 .weight(1f)
                 .fillMaxSize()
                 .background(Color(0xFF37474F))
+                .onSizeChanged { viewport = it }
                 .pointerInput(Unit) {
                     detectTransformGestures { centroid, pan, zoom, _ ->
-                        val newScale = (scale * zoom).coerceIn(0.3f, 2.5f)
+                        val newScale = (scale * zoom).coerceIn(0.15f, 2.5f)
                         val ratio = newScale / scale
                         offset = Offset(
                             centroid.x - (centroid.x - offset.x) * ratio + pan.x,
@@ -171,8 +200,18 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
                         selectedPin = selectedPin,
                         highlighted = highlighted,
                         isSelected = selectedPartId == placed.instanceId,
+                        lit = ledLit[placed.instanceId] == true,
+                        oledPixels = oledPixels[placed.instanceId],
+                        tftPixels = tftPixels[placed.instanceId],
+                        neoColors = neoColors[placed.instanceId],
+                        onTouch = { x, y -> vm.touchDisplay(x, y) },
+                        touchActive = def.id == "touch-display" && runState == RunState.RUNNING,
                         onPinTap = { vm.tapPin(it); selectedPartId = null },
-                        onBodyTap = { selectedPartId = placed.instanceId; vm.clearSelection() },
+                        onBodyTap = {
+                            // Pushbuttons: tap = press (instead of select); everything else selects.
+                            if (def.id == "pushbutton") vm.pressButton(placed.instanceId)
+                            else { selectedPartId = placed.instanceId; vm.clearSelection() }
+                        },
                         onDrag = { dx, dy -> vm.movePart(placed.instanceId, placed.x + dx, placed.y + dy) }
                     )
                 }
@@ -347,8 +386,8 @@ private fun BoardView(
         )
         Text(
             board.chip,
-            color = Color(0xFFB0BEC5), fontSize = 9.sp,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp)
+            color = Color(0xFFB0BEC5), fontSize = 10.5.sp,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 22.dp)
         )
         for (pin in board.pins) {
             val pos = BenchGeometry.boardPinPos(board, pin, 0f, 0f)
@@ -360,15 +399,20 @@ private fun BoardView(
                 modifier = Modifier.offset { IntOffset((pos.x - 12).roundToInt(), (pos.y - 12).roundToInt()) },
                 onClick = { onPinTap(ref) }
             )
-            val labelX = if (pin.side == PinSide.LEFT) pos.x + 14 else pos.x - 14
+            // Fixed-width label boxes inside the board edge: left labels start after the pin, right labels end before it.
+            val left = pin.side == PinSide.LEFT
+            val labelX = if (left) pos.x + 14 else pos.x - 14 - BenchGeometry.LABEL_WIDTH
             Box(
-                modifier = Modifier.offset { IntOffset(labelX.roundToInt(), (pos.y - 8).roundToInt()) }
+                modifier = Modifier
+                    .offset { IntOffset(labelX.roundToInt(), (pos.y - 8).roundToInt()) }
+                    .size(BenchGeometry.LABEL_WIDTH.dp, 16.dp),
+                contentAlignment = if (left) Alignment.CenterStart else Alignment.CenterEnd
             ) {
                 Text(
                     pin.label + if (pin.strapping) " ⚠" else "",
                     color = if (pin.strapping) Color(0xFFFFCC80) else Color(0xFFECEFF1),
-                    fontSize = 9.sp,
-                    modifier = if (pin.side == PinSide.LEFT) Modifier else Modifier.offset(x = (-52).dp)
+                    fontSize = 10.5.sp, maxLines = 1,
+                    textAlign = if (left) TextAlign.Start else TextAlign.End
                 )
             }
         }
@@ -382,6 +426,12 @@ private fun PartView(
     selectedPin: PinRef?,
     highlighted: Set<PinRef>,
     isSelected: Boolean,
+    lit: Boolean,
+    oledPixels: BooleanArray?,
+    tftPixels: IntArray?,
+    neoColors: List<Int>?,
+    onTouch: (Int, Int) -> Unit,
+    touchActive: Boolean,
     onPinTap: (PinRef) -> Unit,
     onBodyTap: () -> Unit,
     onDrag: (Float, Float) -> Unit
@@ -405,16 +455,49 @@ private fun PartView(
                 }
             }
             .clickable { onBodyTap() }
+            .then(
+                if (!touchActive) Modifier else Modifier.pointerInput(placed.instanceId) {
+                    // Simulated touch controller: a tap on the screen area is a touch at 160x128 pixel
+                    // coordinates (and does not select the part). Taps outside the screen select as usual.
+                    detectTapGestures { tap ->
+                        val sw = size.width * 0.8f
+                        val sh = sw * 128f / 160f
+                        val left = (size.width - sw) / 2f
+                        val top = (size.height - sh) / 2f
+                        if (tap.x in left..(left + sw) && tap.y in top..(top + sh)) {
+                            onTouch(((tap.x - left) / sw * 160f).toInt(), ((tap.y - top) / sh * 128f).toInt())
+                        } else onBodyTap()
+                    }
+                }
+            )
     ) {
         // Crude accent shape — Phase 1 functional art only.
         when (appearance.shape) {
-            ShapeKind.ROUND -> Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .background(Color(appearance.accent), CircleShape)
-                    .align(Alignment.Center)
-            )
-            ShapeKind.STRIP -> Row(modifier = Modifier.align(Alignment.Center)) {
+            ShapeKind.ROUND -> {
+                // A lit LED (bus.ledLit) glows: bigger, full brightness, soft halo in its accent colour.
+                val accent = Color(appearance.accent)
+                if (lit) Box(
+                    modifier = Modifier.size(44.dp).background(accent.copy(alpha = 0.35f), CircleShape).align(Alignment.Center)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(if (lit) 32.dp else 26.dp)
+                        .background(if (lit || !def.id.startsWith("led-")) accent else accent.copy(alpha = 0.35f), CircleShape)
+                        .align(Alignment.Center)
+                )
+            }
+            ShapeKind.STRIP -> if (neoColors != null) Row(modifier = Modifier.align(Alignment.Center)) {
+                // Live WS2812 colours written by the code (bus.neoPixelColors); dark LED = off.
+                for (c in neoColors) {
+                    val lit = c != 0
+                    Box(
+                        modifier = Modifier
+                            .size((w / (neoColors.size + 1)).coerceAtMost(26f).dp)
+                            .padding(2.dp)
+                            .background(if (lit) Color(0xFF000000L or c.toLong()) else Color(0xFF1B1B1B), CircleShape)
+                    )
+                }
+            } else Row(modifier = Modifier.align(Alignment.Center)) {
                 repeat(5) {
                     Box(
                         modifier = Modifier
@@ -430,6 +513,30 @@ private fun PartView(
                     .background(Color(appearance.accent), RoundedCornerShape(3.dp))
                     .align(Alignment.Center)
             )
+        }
+        if (oledPixels != null) {
+            // Live SSD1306 framebuffer, scaled to the part's width.
+            Canvas(modifier = Modifier.align(Alignment.Center).size((w * 0.8f).dp, (w * 0.8f / 2f).dp)) {
+                drawRect(Color(0xFF05080A))
+                val cell = size.width / 128f
+                val on = Color(0xFFBFE9FF)
+                for (y in 0 until 64) for (x in 0 until 128) {
+                    if (oledPixels[y * 128 + x]) drawRect(on, Offset(x * cell, y * cell), Size(cell, cell))
+                }
+            }
+        }
+        if (tftPixels != null) {
+            // Live ST7735 framebuffer (160x128 ARGB from the bus), nearest-neighbour scaled.
+            val img = remember(tftPixels) {
+                android.graphics.Bitmap.createBitmap(tftPixels, 160, 128, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+            }
+            Canvas(modifier = Modifier.align(Alignment.Center).size((w * 0.8f).dp, (w * 0.8f * 0.8f).dp)) {
+                drawImage(
+                    img,
+                    dstSize = androidx.compose.ui.unit.IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.None
+                )
+            }
         }
         Text(
             def.name,

@@ -540,6 +540,48 @@ private val microsd = part(
     )
 )
 
+// ---------------------------------------------------------------- Mosaico parts
+private val batteryTile = part(
+    "battery-tile", "Battery tile (Mosaico)", "Power",
+    "Modular battery/power tile: regulated 5 V and 3.3 V outputs plus ground. Use 5 V for the PIR and NeoPixels.",
+    w = 3f, h = 3f,
+    pins = pins(
+        pin("5V", "5V", PinRole.POWER_OUT, PinSide.TOP, volts = 5.0, maxVolts = 5.5),
+        pin("3V3", "3V3", PinRole.POWER_OUT, PinSide.TOP, volts = 3.3, maxVolts = 3.6),
+        pin("GND", "GND", PinRole.GROUND, PinSide.BOTTOM, volts = 0.0, maxVolts = 30.0)
+    )
+)
+private val cameraOv2640 = part(
+    "camera-ov2640-spi", "Camera module OV2640 (SPI)", "Modules",
+    "ArduCAM-style 2 MP camera: frames over SPI, sensor setup (SCCB) over I2C. Strictly 3.3 V. Simulated with a synthetic frame.",
+    currentMa = 70.0, i2cAddress = 0x30, w = 4f, h = 3f,
+    pins = pins(
+        pin("VCC", "3.3V", PinRole.POWER_IN, PinSide.TOP, volts = 3.3, maxVolts = 3.6, minVolts = 2.8),
+        gnd(),
+        pin("SCK", "SCK", PinRole.INPUT, PinSide.BOTTOM),
+        pin("MOSI", "MOSI", PinRole.INPUT, PinSide.BOTTOM),
+        pin("MISO", "MISO", PinRole.OUTPUT, PinSide.BOTTOM),
+        pin("CS", "CS", PinRole.INPUT, PinSide.BOTTOM),
+        pin("SDA", "SDA", PinRole.IO, PinSide.BOTTOM),
+        pin("SCL", "SCL", PinRole.IO, PinSide.BOTTOM)
+    )
+)
+private val touchDisplay = part(
+    "touch-display", "Touch display 1.8\u2033 ST7735 (SPI)", "Displays",
+    "160\u00d7128 colour TFT over SPI with a touch controller (T_CS / T_IRQ). On the bench the touch is simulated: tap the screen while a run is active.",
+    currentMa = 60.0, w = 5f, h = 3.5f,
+    pins = pins(
+        vcc(), gnd(),
+        pin("SCK", "SCK", PinRole.INPUT, PinSide.BOTTOM),
+        pin("MOSI", "SDA", PinRole.INPUT, PinSide.BOTTOM),
+        pin("CS", "CS", PinRole.INPUT, PinSide.BOTTOM),
+        pin("DC", "DC", PinRole.INPUT, PinSide.BOTTOM),
+        pin("RST", "RST", PinRole.INPUT, PinSide.BOTTOM),
+        pin("T_CS", "T_CS", PinRole.INPUT, PinSide.RIGHT),
+        pin("T_IRQ", "T_IRQ", PinRole.OUTPUT, PinSide.RIGHT)
+    )
+)
+
 val ALL_PARTS: List<PartDef> = listOf(
     // Bench
     breadboard830, breadboard400, jumperSet, usbCable,
@@ -570,7 +612,9 @@ val ALL_PARTS: List<PartDef> = listOf(
     relay("relay-4ch", "Relay module 4-channel", 4, 360.0),
     solenoid,
     // Modules
-    microsd
+    microsd,
+    // Mosaico
+    batteryTile, cameraOv2640, touchDisplay
 )
 
 fun partById(id: String): PartDef? = ALL_PARTS.firstOrNull { it.id == id }

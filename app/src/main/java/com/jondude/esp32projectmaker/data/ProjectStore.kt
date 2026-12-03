@@ -36,3 +36,6 @@ class ProjectStore(dir: File) {
         }
     }
 }
+
+/** Projects created on a fresh install (no saved file): Mosaico first, then the old demo bench. The first one opens. */
+fun firstBootProjects(): List<Project> = listOf(MosaicoProject.create(), DemoProject.create())

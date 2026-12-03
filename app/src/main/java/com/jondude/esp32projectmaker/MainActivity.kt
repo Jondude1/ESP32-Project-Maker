@@ -3,6 +3,11 @@ package com.jondude.esp32projectmaker
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -38,6 +43,7 @@ import com.jondude.esp32projectmaker.ui.AgentPanel
 import com.jondude.esp32projectmaker.ui.AppViewModel
 import com.jondude.esp32projectmaker.ui.BoardPickerPanel
 import com.jondude.esp32projectmaker.ui.CodePanel
+import com.jondude.esp32projectmaker.ui.EnvironmentPanel
 import com.jondude.esp32projectmaker.ui.PartsBinPanel
 import com.jondude.esp32projectmaker.ui.ProjectMenuPanel
 import com.jondude.esp32projectmaker.ui.ValidationPanel
@@ -56,8 +62,58 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Sheet { PROJECTS, BOARDS, PARTS, CHECKS, CODE, AGENT }
-private enum class SideTab { CHECKS, CODE, AGENT }
+private enum class Sheet { PROJECTS, BOARDS, PARTS, CHECKS, CODE, WORLD, AGENT }
+private enum class SideTab { CHECKS, CODE, WORLD, AGENT }
+private enum class LeftTab { PARTS, BOARDS }
+private enum class MediumTab(val label: String) { PARTS("Parts"), BOARDS("Boards"), CHECKS("Checks"), CODE("Code"), WORLD("World"), GUIDE("Guide") }
+
+@Composable
+private fun RightPane(vm: AppViewModel, sideTab: SideTab, onTab: (SideTab) -> Unit, issueCount: Int) {
+    TabRow(selectedTabIndex = sideTab.ordinal) {
+        Tab(
+            selected = sideTab == SideTab.CHECKS,
+            onClick = { onTab(SideTab.CHECKS) },
+            text = {
+                Row {
+                    Text("Checks")
+                    if (issueCount > 0) Badge(modifier = Modifier.padding(start = 4.dp)) { Text("$issueCount") }
+                }
+            }
+        )
+        Tab(selected = sideTab == SideTab.CODE, onClick = { onTab(SideTab.CODE) }, text = { Text("Code") })
+        Tab(selected = sideTab == SideTab.WORLD, onClick = { onTab(SideTab.WORLD) }, text = { Text("World") })
+        Tab(selected = sideTab == SideTab.AGENT, onClick = { onTab(SideTab.AGENT) }, text = { Text("Guide") })
+    }
+    when (sideTab) {
+        SideTab.CHECKS -> ValidationPanel(vm)
+        SideTab.CODE -> CodePanel(vm)
+        SideTab.WORLD -> EnvironmentPanel(vm)
+        SideTab.AGENT -> AgentPanel()
+    }
+}
+
+/** "Version X.Y.Z available — Update / Dismiss" strip at the top of the app (also shows download progress and errors). */
+@Composable
+private fun UpdateBanner(vm: AppViewModel) {
+    val state by vm.updateState.collectAsState()
+    val (text, showUpdate) = when (val u = state) {
+        is AppViewModel.UpdateState.Available -> "Version ${u.release.version} available" to true
+        is AppViewModel.UpdateState.Downloading -> "Downloading version ${u.release.version}… ${(u.progress * 100).toInt()}%" to false
+        is AppViewModel.UpdateState.Failed -> u.message to false
+        else -> return
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().background(Color(0xFFE3F2FD)).padding(horizontal = 12.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            if (showUpdate) "$text — Update" else text,
+            fontSize = 13.sp, modifier = Modifier.weight(1f)
+        )
+        if (showUpdate) TextButton(onClick = { vm.startUpdate() }) { Text("Update") }
+        if (state !is AppViewModel.UpdateState.Downloading) TextButton(onClick = { vm.dismissUpdate() }) { Text("Dismiss") }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,10 +126,14 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
 
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var sideTab by remember { mutableStateOf(SideTab.CHECKS) }
+    var leftTab by remember { mutableStateOf(LeftTab.PARTS) }
+    var mediumTab by remember { mutableStateOf(MediumTab.PARTS) }
     var showNew by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
 
     val expanded = sizeClass.widthSizeClass == WindowWidthSizeClass.Expanded
+    val medium = sizeClass.widthSizeClass == WindowWidthSizeClass.Medium
+    val tablet = expanded || medium
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Header: project name (tap for the project menu).
@@ -84,47 +144,52 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(end = 8.dp)
                 )
-                Text("ESP32 Project Maker — Phase 1 bench", style = MaterialTheme.typography.bodySmall)
+                Text("ESP32 Project Maker — Phase 2 bench", style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = { sheet = Sheet.PROJECTS }) { Text("Projects") }
-            if (!expanded) {
+            if (!tablet) {
                 TextButton(onClick = { sheet = Sheet.BOARDS }) { Text("Board") }
             }
         }
 
+        UpdateBanner(vm)
+
         if (expanded) {
-            // Tablet: bin + boards left, bench centre, checks/code/agent right.
+            // Tablet: the bench dominates. Left ~260dp = Boards/Parts switch; right ~320dp = Checks/Code/World/Guide pane.
+            // Both are real panes in the row — nothing floats over the bench.
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                Column(modifier = Modifier.width(300.dp).fillMaxHeight()) {
-                    BoardPickerPanel(vm)
-                }
-                Column(modifier = Modifier.width(300.dp).fillMaxHeight()) {
-                    PartsBinPanel(vm)
+                Column(modifier = Modifier.width(260.dp).fillMaxHeight()) {
+                    TabRow(selectedTabIndex = leftTab.ordinal) {
+                        Tab(selected = leftTab == LeftTab.PARTS, onClick = { leftTab = LeftTab.PARTS }, text = { Text("Parts") })
+                        Tab(selected = leftTab == LeftTab.BOARDS, onClick = { leftTab = LeftTab.BOARDS }, text = { Text("Boards") })
+                    }
+                    when (leftTab) {
+                        LeftTab.PARTS -> PartsBinPanel(vm)
+                        LeftTab.BOARDS -> BoardPickerPanel(vm)
+                    }
                 }
                 Workbench(vm, modifier = Modifier.weight(1f).fillMaxHeight())
-                Column(modifier = Modifier.width(340.dp).fillMaxHeight()) {
-                    TabRow(selectedTabIndex = sideTab.ordinal) {
-                        Tab(
-                            selected = sideTab == SideTab.CHECKS,
-                            onClick = { sideTab = SideTab.CHECKS },
-                            text = {
-                                Row {
-                                    Text("Checks")
-                                    if (errorCount + warnCount > 0) {
-                                        Badge(modifier = Modifier.padding(start = 4.dp)) {
-                                            Text("${errorCount + warnCount}")
-                                        }
-                                    }
-                                }
-                            }
-                        )
-                        Tab(selected = sideTab == SideTab.CODE, onClick = { sideTab = SideTab.CODE }, text = { Text("Code") })
-                        Tab(selected = sideTab == SideTab.AGENT, onClick = { sideTab = SideTab.AGENT }, text = { Text("Guide") })
+                Column(modifier = Modifier.width(320.dp).fillMaxHeight()) {
+                    RightPane(vm, sideTab, { sideTab = it }, errorCount + warnCount)
+                }
+            }
+        } else if (medium) {
+            // Mid-width tablet / split screen: bench + ONE inline pane with every tab (still no overlays).
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Workbench(vm, modifier = Modifier.weight(1f).fillMaxHeight())
+                Column(modifier = Modifier.width(300.dp).fillMaxHeight()) {
+                    ScrollableTabRow(selectedTabIndex = mediumTab.ordinal, edgePadding = 0.dp) {
+                        for (t in MediumTab.entries) {
+                            Tab(selected = mediumTab == t, onClick = { mediumTab = t }, text = { Text(t.label) })
+                        }
                     }
-                    when (sideTab) {
-                        SideTab.CHECKS -> ValidationPanel(vm)
-                        SideTab.CODE -> CodePanel()
-                        SideTab.AGENT -> AgentPanel()
+                    when (mediumTab) {
+                        MediumTab.PARTS -> PartsBinPanel(vm)
+                        MediumTab.BOARDS -> BoardPickerPanel(vm)
+                        MediumTab.CHECKS -> ValidationPanel(vm)
+                        MediumTab.CODE -> CodePanel(vm)
+                        MediumTab.WORLD -> EnvironmentPanel(vm)
+                        MediumTab.GUIDE -> AgentPanel()
                     }
                 }
             }
@@ -142,6 +207,7 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
                     }
                 }
                 TextButton(onClick = { sheet = Sheet.CODE }, modifier = Modifier.weight(1f)) { Text("Code") }
+                TextButton(onClick = { sheet = Sheet.WORLD }, modifier = Modifier.weight(1f)) { Text("World") }
                 TextButton(onClick = { sheet = Sheet.AGENT }, modifier = Modifier.weight(1f)) { Text("Guide") }
             }
         }
@@ -158,7 +224,8 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
                 Sheet.BOARDS -> BoardPickerPanel(vm)
                 Sheet.PARTS -> PartsBinPanel(vm)
                 Sheet.CHECKS -> ValidationPanel(vm)
-                Sheet.CODE -> CodePanel()
+                Sheet.CODE -> CodePanel(vm)
+                Sheet.WORLD -> EnvironmentPanel(vm)
                 Sheet.AGENT -> AgentPanel()
                 null -> Unit
             }

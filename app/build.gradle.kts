@@ -8,18 +8,36 @@ plugins {
 android {
     namespace = "com.jondude.esp32projectmaker"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.jondude.esp32projectmaker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    // One permanent key for debug AND release builds: CI debug keys change every run, and Android rejects an update
+    // signed with a different key (the in-app updater needs every release to share this one). Sideloaded app, so the
+    // key is committed on purpose.
+    signingConfigs {
+        create("esp32projectmaker") {
+            storeFile = rootProject.file("keystore/esp32projectmaker.jks")
+            storePassword = "esp32projectmaker"
+            keyAlias = "esp32projectmaker"
+            keyPassword = "esp32projectmaker"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("esp32projectmaker")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("esp32projectmaker")
         }
     }
 
@@ -30,8 +48,19 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    // Native MicroPython (see docs/NATIVE-ATTEMPT.md). ndk-build ships with the NDK; cmake is not needed.
+    externalNativeBuild {
+        ndkBuild { path = file("src/main/cpp/Android.mk") }
+    }
+    testOptions {
+        unitTests.all {
+            // Optional end-to-end host build of the same C sources (app/src/main/cpp/tools/build-host.sh).
+            it.systemProperty("mp.host.lib", System.getenv("MP_HOST_LIB") ?: "${System.getenv("HOME") ?: System.getProperty("user.home")}/workspace/tooling/mp-android/host/libmicropython_bench.so")
+        }
+    }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

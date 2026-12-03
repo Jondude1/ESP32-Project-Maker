@@ -1,0 +1,48 @@
+# Device test notes
+
+## 2026-12-03 — Jon, Galaxy Tab, Phase 1 v0.1.0 APK
+Verdict: "It's all disproportioned" (photo in ESP32 Project Maker chat).
+- Tablet 3-column layout squeezes Board list + Parts bin; bench scale wrong.
+- Checks panel floats over the bench, covering placed parts.
+- Demo parts (DHT22, OLED, resistor, LED) cluster/overlap top-right of bench.
+- DevKitC board renders as a tall narrow slab; pin labels cramped/overlapping.
+- No zoom-to-fit on first load.
+Fix direction: bench dominant on tablet, side panels narrower/scrollable,
+Checks/Code/Guide as a proper pane or dismissible sheet (never covering parts),
+initial view fits whole demo bench, parts spaced without overlap, legible pin labels.
+Status: passed to the Phase 2 builder 2026-12-03; follow-on if not addressed there.
+
+## 2026-12-03 — Jon feature request: images in the selector
+Jon: "I want images of each product in the selector so that I can see what each part is."
+Every parts-bin entry (and board selector where sensible) needs a visual thumbnail
+of the part next to its name — text-only cards aren't recognizable enough.
+Functional route: render thumbnails from data/Appearance.kt (same drawing as the bench),
+realistic models remain the Antigravity pass. Passed to the Phase 2 builder 2026-12-03.
+
+## 2026-12-03 — Jon standing order: commit every iteration to GitHub
+Jon: "commit each new iteration to github so that it updates in the app."
+Release workflow is tag-triggered (.github/workflows/release.yml, v* -> CI builds
+debug APK -> GitHub Release). GAP found 2026-12-03: the app has NO in-app updater
+in source — nothing polls GitHub releases. Phase 2 builder instructed to: push +
+tag v0.2.0, verify Actions + release asset, add a minimal in-app updater
+(poll Jondude1/ESP32-Project-Maker releases, banner -> download -> installer),
+and write the rule into SPEC.md.
+
+## 2026-12-03 — Jon principle: AI writes the code, learning stays available
+Jon: he'll use Helios/Claude/Gemini to write code — he doesn't have to.
+But he wants to be ABLE to learn how, if he wants to.
+=> Default: AI writes code for him. Opt-in: teach mode for code (not just wiring) —
+generated code must be clean, readable, plain-language commented (what + why, in
+bench terms); Phase 4 agent adds line-by-line explanation / "write it myself"
+walkthroughs. Passed to Phase 2 builder to write into SPEC.md.
+
+## 2026-12-03 — Jon order (main chat): first-boot demo becomes "our Mosaico"
+Fresh install loads a modular ESP32-S3 "Mosaico" system instead of the
+DevKitC + DHT22 + OLED + LED bench (old bench stays as a loadable sample).
+Core tile (S3 + touch display) + snap-on modules: interaction module
+(PIR + LDR + WS2812), camera module, battery/power tile. New parts added
+with appearance data (thumbnails + bench rendering). Fully wired, documented
+S3 pin map, must pass validation clean. Demo MicroPython: status/home view
+on screen, PIR motion lights WS2812s + flags motion on screen, light sensor
+drives LED color/brightness; simple commented code. Folded into Phase 2 as
+ship requirement or immediate next iteration; per-iteration GitHub rule applies.

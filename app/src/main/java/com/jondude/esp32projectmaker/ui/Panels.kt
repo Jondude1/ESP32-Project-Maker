@@ -17,7 +17,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import com.jondude.esp32projectmaker.runtime.RunLock
+import com.jondude.esp32projectmaker.runtime.RunState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,10 +66,15 @@ fun BoardPickerPanel(vm: AppViewModel) {
                     .clickable { vm.changeBoard(board.id) }
                     .padding(10.dp)
             ) {
-                Text(board.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Text(board.chip, fontSize = 11.sp, color = Color(0xFF6A1B9A))
-                Text(board.description, fontSize = 11.sp, color = Color.DarkGray)
-                Text("${board.pins.size} pins", fontSize = 10.sp, color = Color.Gray)
+                Row {
+                    BoardThumbnail(board)
+                    Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(board.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(board.chip, fontSize = 11.sp, color = Color(0xFF6A1B9A))
+                        Text(board.description, fontSize = 11.sp, color = Color.DarkGray, maxLines = 2)
+                        Text("${board.pins.size} pins", fontSize = 10.sp, color = Color.Gray)
+                    }
+                }
             }
         }
     }
@@ -68,6 +83,8 @@ fun BoardPickerPanel(vm: AppViewModel) {
 @Composable
 fun PartsBinPanel(vm: AppViewModel) {
     val wireColor by vm.wireColor.collectAsState()
+    val runState by vm.runState.collectAsState()
+    val canEdit = RunLock.canEdit(runState)
     LazyColumn(modifier = Modifier.fillMaxSize().padding(8.dp)) {
         item {
             Text("Parts bin", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(4.dp))
@@ -105,13 +122,18 @@ fun PartsBinPanel(vm: AppViewModel) {
                         .background(Color(0xFFF5F5F5), RoundedCornerShape(6.dp))
                         .clickable { vm.addPart(part.id) }
                         .padding(8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(part.name, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    PartThumbnail(part)
+                    Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(part.name, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Text(part.description, fontSize = 10.sp, color = Color.DarkGray, maxLines = 2)
                     }
-                    Text("+ Add", fontSize = 12.sp, color = Color(0xFF1565C0), modifier = Modifier.padding(start = 8.dp))
+                    Text(
+                        "+ Add", fontSize = 12.sp,
+                        color = if (canEdit) Color(0xFF1565C0) else Color.Gray,
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
                 }
             }
         }
@@ -162,22 +184,68 @@ fun ValidationPanel(vm: AppViewModel) {
 }
 
 @Composable
-fun CodePanel() {
-    Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+fun CodePanel(vm: AppViewModel) {
+    val project by vm.project.collectAsState()
+    val runState by vm.runState.collectAsState()
+    val console by vm.console.collectAsState()
+    val running = runState == RunState.RUNNING
+    val mono = FontFamily.Monospace
+    Column(modifier = Modifier.fillMaxSize().padding(14.dp).verticalScroll(rememberScrollState())) {
         Text("Code", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
+        Text("main.py", fontWeight = FontWeight.Bold, fontSize = 13.sp, fontFamily = mono)
+        Text("MicroPython — the project's code is main.py; Run starts it like a boot.", fontSize = 11.sp, color = Color.DarkGray)
+        Text("Runtime: ${vm.runtimeLabel}", fontSize = 12.sp, color = Color.DarkGray)
         Text(
-            "Two real runtimes are planned, and both drive this exact bench:",
-            fontSize = 13.sp
-        )
-        Spacer(Modifier.height(10.dp))
-        Text("MicroPython — Phase 2", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        Text(
-            "A real MicroPython interpreter embedded in the app, with a virtual machine module bound to the pins and parts on this bench. Your Python will actually run — this button does nothing yet, on purpose.",
-            fontSize = 12.sp, color = Color.DarkGray
+            "Your Python really runs and drives this bench. Stop is cooperative; the machine module covers Pin, ADC, PWM, I2C, SPI, UART and Timer (no Pin.irq).",
+            fontSize = 11.sp, color = Color.DarkGray
         )
         Spacer(Modifier.height(6.dp))
-        Button(onClick = {}, enabled = false) { Text("Run MicroPython (Phase 2)") }
+        OutlinedTextField(
+            value = project.microPythonCode,
+            onValueChange = { vm.updateCode(it) },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 10,
+            textStyle = TextStyle(fontFamily = mono, fontSize = 12.sp),
+            label = { Text("main.py", fontFamily = mono, fontSize = 11.sp) },
+            placeholder = { Text("# write MicroPython here, or load the demo example", fontFamily = mono, fontSize = 12.sp) }
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { vm.loadDemoScript() }, enabled = !running) { Text("Load demo example") }
+            Button(onClick = { vm.runCode() }, enabled = !running) { Text("Run") }
+            Button(onClick = { vm.stopCode() }, enabled = running) { Text("Stop") }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { vm.clearConsole() }) { Text("Clear console") }
+            Text(
+                when (runState) {
+                    RunState.IDLE -> "idle"
+                    RunState.RUNNING -> "running"
+                    RunState.FINISHED -> "finished"
+                    RunState.ERROR -> "stopped with an error"
+                },
+                fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        val scroll = rememberScrollState()
+        LaunchedEffect(console.size) { scroll.scrollTo(scroll.maxValue) }
+        Box(
+            modifier = Modifier.fillMaxWidth().height(180.dp)
+                .background(Color(0xFF101418), RoundedCornerShape(6.dp)).padding(8.dp)
+        ) {
+            Text(
+                if (console.isEmpty()) "(console - print() output and tracebacks appear here)" else console.joinToString("\n"),
+                color = Color(0xFFB8E6B8), fontFamily = mono, fontSize = 11.sp,
+                modifier = Modifier.verticalScroll(scroll)
+            )
+        }
+        Text(
+            "No REPL yet — a live Python prompt after Stop is a named follow-on (the interpreter is torn down at the end of each run).",
+            fontSize = 10.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp)
+        )
         Spacer(Modifier.height(14.dp))
         Text("Arduino C++ — Phase 3", fontWeight = FontWeight.Bold, fontSize = 13.sp)
         Text(
@@ -186,6 +254,51 @@ fun CodePanel() {
         )
         Spacer(Modifier.height(6.dp))
         Button(onClick = {}, enabled = false) { Text("Compile & run Arduino (Phase 3)") }
+    }
+}
+
+/** The simulated world: live-bound to the bus, so changes apply while code runs. */
+@Composable
+fun EnvironmentPanel(vm: AppViewModel) {
+    val env by vm.environment.collectAsState()
+    @Composable
+    fun slider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+        Text(label, fontSize = 12.sp)
+        Slider(value = value, onValueChange = onChange, valueRange = range)
+    }
+    Column(modifier = Modifier.fillMaxSize().padding(14.dp).verticalScroll(rememberScrollState())) {
+        Text("World", style = MaterialTheme.typography.titleMedium)
+        Text("Sensors read these values live, even while code runs.", fontSize = 12.sp, color = Color.DarkGray)
+        Spacer(Modifier.height(8.dp))
+        slider("Temperature: %.1f °C".format(env.temperatureC), env.temperatureC.toFloat(), 0f..50f) { v ->
+            vm.setWorld("temperature", v.toDouble()) { it.copy(temperatureC = (Math.round(v * 10) / 10.0)) }
+        }
+        slider("Humidity: %.0f %%".format(env.humidityPct), env.humidityPct.toFloat(), 0f..100f) { v ->
+            vm.setWorld("humidity", v.toDouble()) { it.copy(humidityPct = Math.round(v).toDouble()) }
+        }
+        slider("Distance (HC-SR04): %.0f cm".format(env.distanceCm), env.distanceCm.toFloat(), 2f..400f) { v ->
+            vm.setWorld("distance", v.toDouble()) { it.copy(distanceCm = Math.round(v).toDouble()) }
+        }
+        slider("Light (LDR): ${env.lightPct} %", env.lightPct.toFloat(), 0f..100f) { v ->
+            vm.setWorld("light", v.toDouble()) { it.copy(lightPct = Math.round(v)) }
+        }
+        slider("Potentiometer: ${env.potPct} %", env.potPct.toFloat(), 0f..100f) { v ->
+            vm.setWorld("value", v.toDouble()) { it.copy(potPct = Math.round(v)) }
+        }
+        Row {
+            Text("Motion (PIR)", modifier = Modifier.weight(1f).padding(top = 12.dp), fontSize = 12.sp)
+            Switch(checked = env.motion, onCheckedChange = { m -> vm.setWorld("motion", if (m) 1.0 else 0.0) { it.copy(motion = m) } })
+        }
+        val controls = vm.partControls()
+        if (controls.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text("Part controls on this bench", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text(
+                "Named controls the sliders above drive (the same names the guide will call): " +
+                    controls.joinToString(", ") { "${it.instanceId}.${it.name}" },
+                fontSize = 11.sp, color = Color.DarkGray
+            )
+        }
     }
 }
 
@@ -243,6 +356,18 @@ fun ProjectMenuPanel(
         Button(onClick = onNewProject, modifier = Modifier.fillMaxWidth()) { Text("New project") }
         Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = onRename, modifier = Modifier.fillMaxWidth()) { Text("Rename current project") }
+        Spacer(Modifier.height(6.dp))
+        val update by vm.updateState.collectAsState()
+        OutlinedButton(onClick = { vm.checkForUpdates(manual = true) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Check for updates (installed ${vm.installedVersion})")
+        }
+        when (val u = update) {
+            is AppViewModel.UpdateState.Checking -> Text("Checking…", fontSize = 11.sp, color = Color.Gray)
+            is AppViewModel.UpdateState.UpToDate -> Text("You're on the latest version.", fontSize = 11.sp, color = Color.Gray)
+            is AppViewModel.UpdateState.Failed -> Text(u.message, fontSize = 11.sp, color = Color(0xFFB71C1C))
+            is AppViewModel.UpdateState.Available -> Text("Version ${u.release.version} is available — use the banner at the top.", fontSize = 11.sp, color = Color.Gray)
+            else -> Unit
+        }
         Spacer(Modifier.height(10.dp))
         Text(
             "Projects autosave to this device as you work.",

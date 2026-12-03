@@ -1,0 +1,9 @@
+# build outputs and local junk
+build/
+app/build/
+.gradle/
+.kotlin/
+local.properties
+*.iml
+.idea/
+.cc-*.log

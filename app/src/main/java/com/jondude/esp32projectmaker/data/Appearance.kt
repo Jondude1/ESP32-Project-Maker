@@ -37,6 +37,9 @@ fun appearanceFor(part: PartDef): PartAppearance = when (part.id) {
     "max7219-matrix" -> app(0xFF212121, ShapeKind.RECT, 0xFFFF1744)
     "servo-sg90" -> app(0xFF1565C0, ShapeKind.RECT, 0xFFFFCA28)
     "battery-9v" -> app(0xFF37474F, ShapeKind.RECT, 0xFFFF7043)
+    "battery-tile" -> app(0xFFEF6C00, ShapeKind.RECT, 0xFFFFE0B2)
+    "camera-ov2640-spi" -> app(0xFF1A237E, ShapeKind.ROUND, 0xFF90CAF9)
+    "touch-display" -> app(0xFF102027, ShapeKind.RECT, 0xFF4FC3F7)
     "mb102" -> app(0xFFFFFFFF, ShapeKind.RECT, 0xFFD32F2F)
     else -> when (part.category) {
         "Sensors" -> app(0xFF2E7D32)

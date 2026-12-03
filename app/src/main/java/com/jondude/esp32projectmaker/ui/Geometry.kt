@@ -15,7 +15,9 @@ data class Pt(val x: Float, val y: Float)
 object BenchGeometry {
     const val UNIT = 34f
     const val PIN_SPACING = 30f
-    const val BOARD_WIDTH = 180f
+    /** Wide enough for two label columns (10.5sp, up to ~8 chars) either side of the board name. */
+    const val BOARD_WIDTH = 230f
+    const val LABEL_WIDTH = 64f
     const val BOARD_HEADER = 34f
 
     fun boardSize(board: BoardDef): Pair<Float, Float> {
@@ -46,4 +48,44 @@ object BenchGeometry {
             PinSide.RIGHT -> Pt(px + w, py + h * frac)
         }
     }
+}
+
+/** Axis-aligned bench rectangle, in bench units (dp at zoom 1). */
+data class BenchRect(val x: Float, val y: Float, val w: Float, val h: Float) {
+    fun overlaps(o: BenchRect) = x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h
+}
+
+/** Board + every placed part, as rectangles. */
+fun benchRects(project: com.jondude.esp32projectmaker.model.Project): List<BenchRect> {
+    val board = com.jondude.esp32projectmaker.data.boardById(project.boardId)
+    val (bw, bh) = BenchGeometry.boardSize(board)
+    val parts = project.parts.mapNotNull { p ->
+        com.jondude.esp32projectmaker.data.partById(p.partId)?.let { d ->
+            val (w, h) = BenchGeometry.partSize(d)
+            BenchRect(p.x, p.y, w, h)
+        }
+    }
+    return listOf(BenchRect(project.boardX, project.boardY, bw, bh)) + parts
+}
+
+/** Zoom-to-fit result: scale plus translation in px (the bench transforms with origin 0,0). */
+data class FitView(val scale: Float, val offsetX: Float, val offsetY: Float)
+
+/**
+ * Scale/offset that centre all [rects] in a [viewW]×[viewH] px viewport with [marginDp] around them.
+ * [density] converts bench dp to px. Scale is capped at [maxScale] so a tiny bench is not blown up.
+ */
+fun fitView(
+    rects: List<BenchRect>, viewW: Float, viewH: Float, density: Float,
+    marginDp: Float = 24f, minScale: Float = 0.15f, maxScale: Float = 1.5f
+): FitView {
+    if (rects.isEmpty() || viewW <= 0f || viewH <= 0f) return FitView(0.85f, 10f, 10f)
+    val minX = rects.minOf { it.x }; val minY = rects.minOf { it.y }
+    val maxX = rects.maxOf { it.x + it.w }; val maxY = rects.maxOf { it.y + it.h }
+    val cw = (maxX - minX + 2 * marginDp) * density
+    val ch = (maxY - minY + 2 * marginDp) * density
+    val scale = minOf(viewW / cw, viewH / ch).coerceIn(minScale, maxScale)
+    val offX = (viewW - (maxX - minX) * density * scale) / 2f - minX * density * scale
+    val offY = (viewH - (maxY - minY) * density * scale) / 2f - minY * density * scale
+    return FitView(scale, offX, offY)
 }

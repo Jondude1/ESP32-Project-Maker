@@ -13,6 +13,10 @@ Jon's locked answers (2026-12-03):
    provisioning — Hermes address hardwired as default, key never in source,
    provisioned via the hub token flow Jon already uses).
 4. Code: **both Arduino C++ and MicroPython.**
+5. Code principle (Jon, 2026-12-03): **the AI writes the code by default.**
+   Jon is not expected to type code to use the simulator; learning to write
+   it himself is opt-in and always available (see "Code teaching" in the AI
+   agent section).
 
 Repo: Jondude1/ESP32-Project-Maker (created by Jon, public, starts empty).
 
@@ -126,11 +130,40 @@ draw estimate, and a behaviour model (what it does when its nets change).
   from the bin; wires are drawn pin-to-pin, sag slightly, carry real colors,
   and can be re-routed; tap a net to highlight everything it touches.
 - Phone layout: bench fills the screen, bin/code/agent are bottom sheets.
-  Tablet layout: bin left, bench center, code/agent right — one project,
-  both form factors.
+  Tablet layout: the bench dominates. One narrow left column (~260 dp,
+  Parts / Boards switch), bench in the middle, a right pane (~320 dp:
+  Checks / Code / World / Guide). Panes sit beside the bench — they never
+  float over it. Mid-width screens get the bench plus one inline pane.
+  One project, both form factors. The bench zooms to fit on open.
+- Selector thumbnails: every part and board row shows a small image drawn
+  from the same appearance data as the bench (colour, shape, pin dots), so
+  the selector matches what lands on the bench.
+- **Run-state editing rule (adopted from Wokwi):** while the code is
+  running the bench is locked — no adding, removing or moving parts, no
+  board changes or moves, no wire edits. Part controls, the World panel and
+  the console stay live. Stop the code to edit. The toolbar says so.
 - Environment panel: sliders/toggles for the simulated world (temperature,
   humidity, distance to the HC-SR04, light level, motion, button presses are
-  by tapping the part itself).
+  by tapping the part itself). They drive the part controls below.
+- **Part controls:** every interactive part exposes named, settable controls
+  (instance, name, label, kind slider/toggle/value, range, unit) on the
+  hardware bus — `controls()`, `setControl(instance, name, value)`,
+  `getControl(instance, name)`. Today: DHT11/DHT22/BME280 `temperature` +
+  `humidity`, pushbutton `pressed`, PIR `motion`, HC-SR04 `distance`, LDR
+  `light`, potentiometer `value`. The same surface serves the World panel,
+  the on-bench part popup, the Phase 4 agent tools and future automated
+  test scenarios; the global environment stays the backing store.
+- **Console:** always visible, Serial-Monitor style (print output and
+  tracebacks), never hidden until first print. The project's code is
+  `main.py`, run at "boot". A live MicroPython REPL after Stop / program end
+  and an optional serial plotter are named follow-ons, not yet built.
+- **Starter-project gallery:** a small set of known-good starter benches
+  (blink, sensor + display, Mosaico…) is a named future deliverable — the
+  learning entry point and the known-good benches teach mode builds from.
+- **Net model:** wires are the nets — the validated model, matching the
+  reference product. Electrical validation (voltages, currents, strapping
+  pins) is our deliberate differentiator: Wokwi models digital levels, not
+  voltages.
 - Projects: save/load locally, autosave; export a bench pack (wiring diagram
   PNG, parts list, code files, project JSON) to take to the real bench;
   import a pack back.
@@ -158,6 +191,11 @@ the bench and leads the experience so it can *teach*:
   bench state before moving on) or does it for him when asked. It checks
   understanding as it goes, answers questions mid-step, and uses the
   validation engine's findings as teaching moments.
+- **Code teaching (Phase 4):** agent-produced code is teachable — clean,
+  readable and commented in plain bench language (what each block does and
+  why), like the demo scripts. Teach mode for code (line-by-line explanation,
+  "show me how you'd write this myself" walkthroughs) starts when Jon asks to
+  learn; the default stays do-it-for-me.
 - **Nothing is silent:** every agent action on the bench is animated,
   announced in plain language ("Connected GPIO 21 → OLED SDA"), and
   undoable. It acts openly, never behind Jon's back — that's what makes it
@@ -165,6 +203,16 @@ the bench and leads the experience so it can *teach*:
 - Hermes-backed (home stack); code help: explain, debug from
   console/Serial output, and generate Arduino or MicroPython code targeting
   the exact parts on the bench.
+
+## Iteration delivery (Jon's standing order, 2026-12-03)
+
+Every iteration is committed and pushed to Jondude1/ESP32-Project-Maker and
+version-tagged `v<versionName>`. The tag triggers the release workflow, which
+builds the APK and publishes it as a GitHub Release asset. The in-app updater
+(launch check + "Check for updates" in Projects) finds that release, shows an
+update banner, downloads the APK and opens the Android installer — Jon never
+installs by hand. Every release is signed with the same committed key, or
+Android would refuse the update; bump `versionCode` and `versionName` each time.
 
 ## Phases
 
@@ -175,9 +223,14 @@ the bench and leads the experience so it can *teach*:
   plainly where a runtime is not yet wired.
 - **Phase 2:** MicroPython on-device runtime + environment panel + console.
 - **Phase 3:** BenchCore service on Athena (compile + run + Serial/pin
-  streaming) + Arduino editor/monitor in app.
+  streaming) + Arduino editor/monitor in app. A sketch declares its
+  libraries by name (one per line, like Wokwi's `libraries.txt`); an
+  unsupported library fails loudly, by name.
 - **Phase 4:** AI agent dock (Hermes) with project-graph context, guide
   mode, propose-and-apply; bench pack export/import.
+- **Parked (post-Phase-4, not a commitment):** a format for user-contributed
+  custom parts and boards. Board variant attributes (e.g. PSRAM/flash size on
+  the ESP32-S3 boards) as per-project overrides are a low-priority note.
 
 ## Sandbox build notes (for builders)
 

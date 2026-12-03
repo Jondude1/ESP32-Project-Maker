@@ -144,7 +144,9 @@ data class Project(
     val boardX: Float = 60f,
     val boardY: Float = 60f,
     val parts: List<PlacedPart> = emptyList(),
-    val wires: List<Wire> = emptyList()
+    val wires: List<Wire> = emptyList(),
+    /** MicroPython source for this bench. Defaults to empty so older saves still load. */
+    val microPythonCode: String = ""
 )
 
 /** The board always uses this instance id in a project. */
