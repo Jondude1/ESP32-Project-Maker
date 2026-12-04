@@ -34,6 +34,7 @@ import com.jondude.esp32projectmaker.data.ArduinoDemos
 import com.jondude.esp32projectmaker.data.MosaicoProject
 import com.jondude.esp32projectmaker.data.MosaicoScript
 import com.jondude.esp32projectmaker.data.firstBootProjects
+import com.jondude.esp32projectmaker.data.mergeBundledProjects
 import com.jondude.esp32projectmaker.data.DemoScript
 import com.jondude.esp32projectmaker.data.ProjectStore
 import com.jondude.esp32projectmaker.data.boardById
@@ -99,6 +100,7 @@ import java.util.UUID
 class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
 
     private val store = ProjectStore(app.filesDir)
+    private var seededBundledIds: Set<String> = emptySet()
     private val benchCoreSettings = BenchCoreSettings(app.filesDir)
     private val hermesSettings = HermesSettings(app.filesDir)
     private val liveSessionSettings = LiveSessionSettings(app.filesDir)
@@ -407,18 +409,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
 
     init {
         checkForUpdates(manual = false)
-        val (saved, lastId) = store.load()
-        if (saved.isEmpty()) {
+        val loaded = store.load()
+        if (loaded.projects.isEmpty()) {
             // Fresh install: Mosaico first, the old DevKitC bench stays as a loadable sample.
             val first = firstBootProjects()
             _projects.value = first
             _project.value = first.first()
             _activeBenchId.value = _project.value.effectiveBenches().first().benchId
+            seededBundledIds = first.mapTo(HashSet()) { it.id }
             persist()
         } else {
-            _projects.value = saved
-            _project.value = saved.firstOrNull { it.id == lastId } ?: saved.first()
+            val (merged, marker) = mergeBundledProjects(loaded.projects, loaded.seededBundledIds)
+            _projects.value = merged
+            _project.value = merged.firstOrNull { it.id == loaded.lastProjectId } ?: merged.first()
             _activeBenchId.value = _project.value.effectiveBenches().first().benchId
+            seededBundledIds = marker
+            if (merged != loaded.projects || loaded.seededBundledIds == null) persist()
         }
         revalidate()
         rebuildBus()
@@ -676,7 +682,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             delay(350)
-            store.save(_projects.value, _project.value.id)
+            store.save(_projects.value, _project.value.id, seededBundledIds)
         }
     }
 
