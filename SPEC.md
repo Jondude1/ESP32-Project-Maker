@@ -296,9 +296,19 @@ model honestly:
   no-neutral leakage PSU, isolated AC-DC PSU (HLK-PM01 class), and mains
   validation rules (logic nets must never touch mains nets except through
   the isolated PSU/relay contacts; unpowered-when-off states shown).
-- Physical-build note carried in the template: sim and low-voltage bench
-  twin are the safe places to build this; an in-wall install is listed-
-  hardware territory (see chat discussion 2026-12-03).
+- **End goal (Jon, 2026-12-03): a REAL in-wall build, and a lot of them.**
+  So this template doubles as the design record for a physical product-
+  grade build, staged: (1) sim design + power model, (2) low-voltage bench
+  prototype proving logic and the Zigbee join into his ZHA, (3) custom PCB
+  built to product rules — fused input, creepage/clearance on the mains
+  side, relay rated for LED-driver inrush, flame-retardant enclosure, no
+  perfboard or loose modules in a wall box, (4) mains bench soak test on a
+  GFCI-protected bench supply, (5) one monitored in-wall install, then the
+  batch. Known hard problem, stated up front: the C6 is far hungrier than
+  Sonoff's low-power Zigbee chip, so the no-neutral leakage supply is the
+  critical design work — a bypass capacitor at the fixture is the standard
+  legitimate technique when the budget doesn't close. Where a box HAS a
+  neutral, the same design on the isolated PSU is straightforward.
 
 ## Phases
 
