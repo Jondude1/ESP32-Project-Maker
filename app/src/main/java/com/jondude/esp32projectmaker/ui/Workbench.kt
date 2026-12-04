@@ -1,5 +1,9 @@
 package com.jondude.esp32projectmaker.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,26 +35,39 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
-import com.jondude.esp32projectmaker.runtime.RunLock
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.jondude.esp32projectmaker.data.ShapeKind
+import com.jondude.esp32projectmaker.data.DetailKind
 import com.jondude.esp32projectmaker.data.appearanceFor
 import com.jondude.esp32projectmaker.data.boardAppearance
 import com.jondude.esp32projectmaker.data.boardById
+import com.jondude.esp32projectmaker.data.defaultWireColor
 import com.jondude.esp32projectmaker.data.partById
 import com.jondude.esp32projectmaker.model.BOARD_INSTANCE
 import com.jondude.esp32projectmaker.model.BoardDef
@@ -60,12 +78,22 @@ import com.jondude.esp32projectmaker.model.PinSide
 import com.jondude.esp32projectmaker.model.PlacedPart
 import com.jondude.esp32projectmaker.model.Project
 import com.jondude.esp32projectmaker.model.Wire
+import com.jondude.esp32projectmaker.runtime.RunLock
 import com.jondude.esp32projectmaker.runtime.RunState
+import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 private const val WORLD_W = 2000f
 private const val WORLD_H = 1650f
+
+private fun argbLuminance(argb: Long): Float {
+    val r = ((argb ushr 16) and 0xFFL) / 255f
+    val g = ((argb ushr 8) and 0xFFL) / 255f
+    val b = (argb and 0xFFL) / 255f
+    return 0.299f * r + 0.587f * g + 0.114f * b
+}
 
 fun hexColor(hex: String): Color =
     Color(0xFF000000L or hex.removePrefix("#").toLong(16))
@@ -85,6 +113,7 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
     val project by vm.project.collectAsState()
     val selectedPin by vm.selectedPin.collectAsState()
     val selectedWireId by vm.selectedWireId.collectAsState()
+    val selectedWireColor by vm.wireColor.collectAsState()
     val ledLit by vm.ledLit.collectAsState()
     val oledPixels by vm.oledPixels.collectAsState()
     val tftPixels by vm.tftPixels.collectAsState()
@@ -108,11 +137,24 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
         }
     }
     var selectedPartId by remember { mutableStateOf<String?>(null) }
+    var pointerViewportPx by remember { mutableStateOf<Offset?>(null) }
+    val currentSelectedPin by rememberUpdatedState(selectedPin)
+    LaunchedEffect(selectedPin) {
+        if (selectedPin == null) pointerViewportPx = null
+    }
+    val toolbarBg by animateColorAsState(
+        targetValue = if (!RunLock.canEdit(runState)) Color(0xFFF7E3B8) else Color(0xFFF5F0E6),
+        animationSpec = tween(durationMillis = 200),
+        label = "toolbarBg"
+    )
 
     Column(modifier = modifier) {
         // Context toolbar: explains the current selection and offers its actions.
         Row(
-            modifier = Modifier.background(Color(0xFF263238)).padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(toolbarBg)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val selectedWire = project.wires.firstOrNull { it.id == selectedWireId }
@@ -120,23 +162,23 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
             when {
                 !RunLock.canEdit(runState) -> Text(
                     RunLock.MESSAGE,
-                    color = Color(0xFFFFCC80), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
+                    color = Color(0xFF9C5700), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
                 )
                 selectedPin != null -> Text(
                     "Wiring from ${pinDisplayName(project, board, selectedPin!!)} — tap another pin to connect, or tap it again to cancel.",
-                    color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f)
+                    color = Color(0xFF2B2620), fontSize = 12.sp, modifier = Modifier.weight(1f)
                 )
                 selectedWire != null -> {
                     Text(
                         "Wire ${pinDisplayName(project, board, selectedWire.from)} ↔ ${pinDisplayName(project, board, selectedWire.to)} (net highlighted)",
-                        color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f)
+                        color = Color(0xFF2B2620), fontSize = 12.sp, modifier = Modifier.weight(1f)
                     )
                     Button(onClick = { vm.deleteSelectedWire() }) { Text("Delete wire", fontSize = 12.sp) }
                 }
                 selectedPart != null -> {
                     Text(
                         partById(selectedPart.partId)?.name ?: "",
-                        color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f)
+                        color = Color(0xFF2B2620), fontSize = 12.sp, modifier = Modifier.weight(1f)
                     )
                     Button(onClick = { vm.removePart(selectedPart.instanceId); selectedPartId = null }) {
                         Text("Remove part", fontSize = 12.sp)
@@ -144,12 +186,12 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
                 }
                 else -> Text(
                     "Tap a pin, then another pin, to wire them. Drag parts to arrange. Pinch to zoom.",
-                    color = Color(0xFFB0BEC5), fontSize = 12.sp, modifier = Modifier.weight(1f)
+                    color = Color(0xFF6B6257), fontSize = 12.sp, modifier = Modifier.weight(1f)
                 )
             }
             if (selectedPin != null || selectedWire != null || selectedPart != null) {
                 TextButton(onClick = { vm.clearSelection(); selectedPartId = null }) {
-                    Text("Done", color = Color(0xFF80CBC4), fontSize = 12.sp)
+                    Text("Done", color = Color(0xFF00696D), fontSize = 12.sp)
                 }
             }
         }
@@ -158,8 +200,27 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier
                 .weight(1f)
                 .fillMaxSize()
-                .background(Color(0xFF37474F))
+                .background(Color(0xFFC9C2B2))
                 .onSizeChanged { viewport = it }
+                .pointerInput(Unit) {
+                    // Passive observer: records latest pointer viewport px without consuming or interfering with gestures.
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (currentSelectedPin != null) {
+                                when (event.type) {
+                                    PointerEventType.Exit -> pointerViewportPx = null
+                                    PointerEventType.Press, PointerEventType.Move -> {
+                                        if (event.changes.size == 1) {
+                                            pointerViewportPx = event.changes[0].position
+                                        }
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+                }
                 .pointerInput(Unit) {
                     detectTransformGestures { centroid, pan, zoom, _ ->
                         val newScale = (scale * zoom).coerceIn(0.15f, 2.5f)
@@ -183,12 +244,23 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
                         transformOrigin = TransformOrigin(0f, 0f)
                     }
             ) {
+                BenchMat()
+                val pendingFrom = selectedPin?.let { pinWorldPos(project, board, it) }
+                val pendingTo = if (selectedPin != null) {
+                    pointerViewportPx?.let { viewportPxToWorldDp(it, offset, scale, density) }
+                } else null
+                val pendingColor = selectedPin?.let {
+                    pendingWireColor(project, board, it, selectedWireColor)
+                } ?: Color.Unspecified
                 WireLayer(
                     project = project,
                     board = board,
                     highlighted = highlighted,
                     selectedWireId = selectedWireId,
                     agentWireId = agentHighlight?.wireId,
+                    pendingFrom = pendingFrom,
+                    pendingTo = pendingTo,
+                    pendingColor = pendingColor,
                     onTapWorld = { pt ->
                         val hit = nearestWire(project, board, pt)
                         if (hit != null) vm.tapWire(hit.id) else { vm.clearSelection(); selectedPartId = null }
@@ -247,6 +319,33 @@ fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
     }
 }
 
+private fun viewportPxToWorldDp(px: Offset, offsetPx: Offset, scale: Float, density: Float): Pt {
+    val safeScale = if (scale > 0f) scale else 1f
+    val safeDensity = if (density > 0f) density else 1f
+    return Pt(
+        x = ((px.x / safeDensity) - (offsetPx.x / safeDensity)) / safeScale,
+        y = ((px.y / safeDensity) - (offsetPx.y / safeDensity)) / safeScale
+    )
+}
+
+private fun pendingWireColor(
+    project: Project,
+    board: BoardDef,
+    ref: PinRef,
+    overrideHex: String?
+): Color {
+    if (overrideHex != null) return hexColor(overrideHex)
+    val roleVolts: Pair<String, Double>? = if (ref.instanceId == BOARD_INSTANCE) {
+        board.pin(ref.pinId)?.let { it.role.name to it.volts }
+    } else {
+        val placed = project.parts.firstOrNull { it.instanceId == ref.instanceId }
+        val def = placed?.let { partById(it.partId) }
+        def?.pin(ref.pinId)?.let { it.role.name to it.volts }
+    }
+    val hex = if (roleVolts != null) defaultWireColor(roleVolts) else "#FDD835"
+    return hexColor(hex)
+}
+
 private fun pinDisplayName(project: Project, board: BoardDef, ref: PinRef): String {
     if (ref.instanceId == BOARD_INSTANCE) {
         return board.pin(ref.pinId)?.label ?: ref.pinId
@@ -303,12 +402,84 @@ private fun nearestWire(project: Project, board: BoardDef, pt: Pt): Wire? {
 }
 
 @Composable
+private fun BenchMat() {
+    Canvas(modifier = Modifier.size(WORLD_W.dp, WORLD_H.dp)) {
+        // Warm stone mat base with a subtle large-scale radial lightening at centre.
+        drawRect(Color(0xFFC9C2B2))
+        val glowRadius = maxOf(size.width, size.height) * 0.55f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0x14FFFFFF), Color.Transparent),
+                center = center,
+                radius = glowRadius
+            ),
+            radius = glowRadius,
+            center = center
+        )
+        // Faint 10 mm (105 dp) grid, slightly stronger every 50 mm (525 dp).
+        scale(density, density, Offset.Zero) {
+            val step = 105f
+            var ix = 0
+            while (ix * step <= WORLD_W) {
+                val x = ix * step
+                val color = if (ix % 5 == 0) Color(0x1E000000) else Color(0x12000000)
+                drawLine(color = color, start = Offset(x, 0f), end = Offset(x, WORLD_H), strokeWidth = 1f)
+                ix++
+            }
+            var iy = 0
+            while (iy * step <= WORLD_H) {
+                val y = iy * step
+                val color = if (iy % 5 == 0) Color(0x1E000000) else Color(0x12000000)
+                drawLine(color = color, start = Offset(0f, y), end = Offset(WORLD_W, y), strokeWidth = 1f)
+                iy++
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawDupontEnd(
+    end: Pt,
+    towards: Pt,
+    housingColor: Color,
+    tipColor: Color
+) {
+    val dx = towards.x - end.x
+    val dy = towards.y - end.y
+    val len = sqrt(dx * dx + dy * dy)
+    if (len > 0.001f) {
+        val ux = dx / len
+        val uy = dy / len
+        val cx = end.x + ux * 3f
+        val cy = end.y + uy * 3f
+        val deg = (atan2(uy.toDouble(), ux.toDouble()) * 180.0 / PI).toFloat()
+        withTransform({
+            rotate(degrees = deg, pivot = Offset(cx, cy))
+        }) {
+            drawRoundRect(
+                color = housingColor,
+                topLeft = Offset(cx - 5f, cy - 3f),
+                size = Size(10f, 6f),
+                cornerRadius = CornerRadius(1.5f, 1.5f)
+            )
+        }
+    }
+    drawRect(
+        color = tipColor,
+        topLeft = Offset(end.x - 1.3f, end.y - 1.3f),
+        size = Size(2.6f, 2.6f)
+    )
+}
+
+@Composable
 private fun WireLayer(
     project: Project,
     board: BoardDef,
     highlighted: Set<PinRef>,
     selectedWireId: String?,
     agentWireId: String?,
+    pendingFrom: Pt? = null,
+    pendingTo: Pt? = null,
+    pendingColor: Color = Color.Unspecified,
     onTapWorld: (Pt) -> Unit
 ) {
     Canvas(
@@ -320,36 +491,80 @@ private fun WireLayer(
     ) {
         // Bench positions are dp; this canvas draws in px, so scale once (every other bench element is placed in dp).
         scale(density, density, Offset.Zero) {
-        for (w in project.wires) {
-            val a = pinWorldPos(project, board, w.from) ?: continue
-            val b = pinWorldPos(project, board, w.to) ?: continue
-            val c = wireControl(a, b)
-            val isAgentHighlighted = w.id == agentWireId
-            val inNet = isAgentHighlighted || highlighted.isEmpty() || (w.from in highlighted && w.to in highlighted)
-            val path = androidx.compose.ui.graphics.Path().apply {
-                moveTo(a.x, a.y)
-                quadraticBezierTo(c.x, c.y, b.x, b.y)
-            }
-            if (isAgentHighlighted) {
+            for (w in project.wires) {
+                val a = pinWorldPos(project, board, w.from) ?: continue
+                val b = pinWorldPos(project, board, w.to) ?: continue
+                val c = wireControl(a, b)
+                val isAgentHighlighted = w.id == agentWireId
+                val inNet = isAgentHighlighted || highlighted.isEmpty() || (w.from in highlighted && w.to in highlighted)
+                val wireAlpha = if (inNet) 1f else 0.2f
+                val baseColor = if (isAgentHighlighted) Color(0xFF00E5FF) else hexColor(w.color)
+                val coreWidth = when {
+                    isAgentHighlighted -> 8.5f
+                    w.id == selectedWireId -> 8f
+                    highlighted.isNotEmpty() && inNet -> 6f
+                    else -> 4.5f
+                }
+                val path = Path().apply {
+                    moveTo(a.x, a.y)
+                    quadraticBezierTo(c.x, c.y, b.x, b.y)
+                }
+                // 1. Soft drop shadow underneath the jumper wire.
+                val shadowColor = if (inNet) Color(0x4D000000) else Color(0x4D000000).copy(alpha = 0.30f * wireAlpha)
+                translate(2.5f, 3.5f) {
+                    drawPath(
+                        path = path,
+                        color = shadowColor,
+                        style = Stroke(width = coreWidth + 1.5f, cap = StrokeCap.Round)
+                    )
+                }
+                // Agent highlight outer glow pass (ends drawn once with the core).
+                if (isAgentHighlighted) {
+                    drawPath(
+                        path = path,
+                        color = Color(0xFF00E5FF).copy(alpha = 0.55f),
+                        style = Stroke(width = 14f, cap = StrokeCap.Round)
+                    )
+                }
+                // 2. Wire core.
                 drawPath(
                     path = path,
-                    color = Color(0xFF00E5FF).copy(alpha = 0.55f),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 14f)
+                    color = baseColor.copy(alpha = wireAlpha),
+                    style = Stroke(width = coreWidth, cap = StrokeCap.Round)
+                )
+                // 3. Dupont connector housings + metallic pin tips at both ends.
+                val housingColor = Color(
+                    red = baseColor.red * 0.75f,
+                    green = baseColor.green * 0.75f,
+                    blue = baseColor.blue * 0.75f,
+                    alpha = wireAlpha
+                )
+                val tipColor = Color(0xFFC0C6CC).copy(alpha = wireAlpha)
+                drawDupontEnd(a, c, housingColor, tipColor)
+                drawDupontEnd(b, c, housingColor, tipColor)
+            }
+            if (pendingFrom != null && pendingTo != null) {
+                val c = wireControl(pendingFrom, pendingTo)
+                val pendingPath = Path().apply {
+                    moveTo(pendingFrom.x, pendingFrom.y)
+                    quadraticBezierTo(c.x, c.y, pendingTo.x, pendingTo.y)
+                }
+                drawPath(
+                    path = pendingPath,
+                    color = pendingColor,
+                    style = Stroke(
+                        width = 3.5f,
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                    )
+                )
+                drawCircle(
+                    color = pendingColor,
+                    radius = 6f,
+                    center = Offset(pendingTo.x, pendingTo.y),
+                    style = Stroke(width = 2f)
                 )
             }
-            drawPath(
-                path = path,
-                color = if (isAgentHighlighted) Color(0xFF00E5FF) else hexColor(w.color).copy(alpha = if (inNet) 1f else 0.2f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                    width = when {
-                        isAgentHighlighted -> 8.5f
-                        w.id == selectedWireId -> 8f
-                        highlighted.isNotEmpty() && inNet -> 6f
-                        else -> 3.5f
-                    }
-                )
-            )
-        }
         }
     }
 }
@@ -418,30 +633,62 @@ private fun BoardView(
     val (w, h) = BenchGeometry.boardSize(board)
     val dragCallback by rememberUpdatedState(onDrag)
     val appearance = boardAppearance(board)
+    val boardShape = RoundedCornerShape(10.dp)
+    // Filter out spec TextP prims on the bench so the interactive narrow-aware Text composables win without duplication.
+    val modelPrims = remember(board.id) { boardModelSpec(board).filterNot { it is DrawPrim.TextP } }
+    var isDragging by remember(board.id) { mutableStateOf(false) }
+    val elevation by animateDpAsState(
+        targetValue = if (isDragging) 12.dp else 5.dp,
+        animationSpec = tween(durationMillis = 160),
+        label = "boardElevation"
+    )
+    val dragScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.015f else 1f,
+        animationSpec = tween(durationMillis = 160),
+        label = "boardScale"
+    )
+    val silkColor = Color(appearance.tertiary)
+    val isDarkSilk = argbLuminance(appearance.tertiary) < 0.5f
+    val warningColor = if (isDarkSilk) Color(0xFF9C5700) else Color(0xFFFFCC80)
+
     Box(
         modifier = Modifier
             .offset((x).dp, (y).dp)
             .size(w.dp, h.dp)
-            .background(Color(appearance.fill), RoundedCornerShape(10.dp))
-            .border(2.dp, Color(0xFF90A4AE), RoundedCornerShape(10.dp))
             .pointerInput(board.id) {
-                detectDragGestures { change, amount ->
+                detectDragGestures(
+                    onDragStart = { isDragging = true },
+                    onDragEnd = { isDragging = false },
+                    onDragCancel = { isDragging = false }
+                ) { change, amount ->
                     change.consume()
                     dragCallback(amount.x, amount.y)
                 }
             }
+            .graphicsLayer {
+                scaleX = dragScale
+                scaleY = dragScale
+            }
+            .border(1.dp, Color(0x33000000), boardShape)
     ) {
+        ModelBody(
+            prims = modelPrims,
+            modifier = Modifier
+                .fillMaxSize()
+                .shadow(elevation, boardShape)
+                .clip(boardShape)
+        )
         // Narrow boards (XIAO) have little room between the two label columns: smaller title, no chip line.
         val narrow = w < 220f
         Text(
             board.name,
-            color = Color.White, fontSize = if (narrow) 8.sp else 13.sp, fontWeight = FontWeight.Bold,
+            color = silkColor, fontSize = if (narrow) 8.sp else 13.sp, fontWeight = FontWeight.Bold,
             maxLines = 1,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = if (narrow) 1.dp else 6.dp)
         )
         if (!narrow) Text(
             board.chip,
-            color = Color(0xFFB0BEC5), fontSize = 10.5.sp,
+            color = silkColor.copy(alpha = 0.85f), fontSize = 10.5.sp,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 22.dp)
         )
         for (pin in board.pins) {
@@ -466,7 +713,7 @@ private fun BoardView(
             ) {
                 Text(
                     pin.label + if (pin.strapping) " ⚠" else "",
-                    color = if (pin.strapping) Color(0xFFFFCC80) else Color(0xFFECEFF1),
+                    color = if (pin.strapping) warningColor else silkColor,
                     fontSize = 10.5.sp, maxLines = 1,
                     textAlign = if (left) TextAlign.Start else TextAlign.End
                 )
@@ -499,33 +746,38 @@ private fun PartView(
     val dragCallback by rememberUpdatedState(onDrag)
     val longPressCallback by rememberUpdatedState(onLongPress)
     val appearance = appearanceFor(def)
+    val partShape = RoundedCornerShape(6.dp)
+    val modelPrims = remember(def.id) { partModelSpec(def) }
+    val isBreadboard = appearance.detail == DetailKind.BREADBOARD
+    var isDragging by remember(placed.instanceId) { mutableStateOf(false) }
+    val elevation by animateDpAsState(
+        targetValue = when {
+            isBreadboard -> 2.dp
+            isDragging -> 13.dp
+            else -> 4.dp
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "partElevation"
+    )
+    val dragScale by animateFloatAsState(
+        targetValue = if (isDragging && !isBreadboard) 1.03f else 1f,
+        animationSpec = tween(durationMillis = 160),
+        label = "partScale"
+    )
+    val isLightFill = argbLuminance(appearance.fill) > 0.6f
+    val nameColor = if (isLightFill) Color(0xFF2B2620) else Color.White
+    val pinLabelColor = if (isLightFill) Color(0xFF2B2620) else Color(0xFFECEFF1)
+
     Box(
         modifier = Modifier
             .offset((placed.x).dp, (placed.y).dp)
             .size(w.dp, h.dp)
-            .background(Color(appearance.fill), RoundedCornerShape(6.dp))
-            .then(
-                if (isAgentHighlighted) {
-                    Modifier.background(Color(0xFF00E5FF).copy(alpha = 0.22f), RoundedCornerShape(6.dp))
-                } else {
-                    Modifier
-                }
-            )
-            .border(
-                when {
-                    isAgentHighlighted -> 3.5.dp
-                    isSelected -> 2.5.dp
-                    else -> 1.dp
-                },
-                when {
-                    isAgentHighlighted -> Color(0xFF00E5FF)
-                    isSelected -> Color(0xFFFFEB3B)
-                    else -> Color(0xFF78909C)
-                },
-                RoundedCornerShape(6.dp)
-            )
             .pointerInput(placed.instanceId) {
-                detectDragGestures { change, amount ->
+                detectDragGestures(
+                    onDragStart = { isDragging = true },
+                    onDragEnd = { isDragging = false },
+                    onDragCancel = { isDragging = false }
+                ) { change, amount ->
                     change.consume()
                     dragCallback(amount.x, amount.y)
                 }
@@ -549,50 +801,72 @@ private fun PartView(
                     }
                 }
             )
-    ) {
-        // Crude accent shape — Phase 1 functional art only.
-        when (appearance.shape) {
-            ShapeKind.ROUND -> {
-                // A lit LED (bus.ledLit) glows: bigger, full brightness, soft halo in its accent colour.
-                val accent = Color(appearance.accent)
-                if (lit) Box(
-                    modifier = Modifier.size(44.dp).background(accent.copy(alpha = 0.35f), CircleShape).align(Alignment.Center)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(if (lit) 32.dp else 26.dp)
-                        .background(if (lit || !def.id.startsWith("led-")) accent else accent.copy(alpha = 0.35f), CircleShape)
-                        .align(Alignment.Center)
-                )
+            .graphicsLayer {
+                scaleX = dragScale
+                scaleY = dragScale
             }
-            ShapeKind.STRIP -> if (neoColors != null) Row(modifier = Modifier.align(Alignment.Center)) {
+            .border(
+                when {
+                    isAgentHighlighted -> 3.5.dp
+                    isSelected -> 2.5.dp
+                    else -> 1.dp
+                },
+                when {
+                    isAgentHighlighted -> Color(0xFF00E5FF)
+                    isSelected -> Color(0xFFFFEB3B)
+                    else -> Color(0x40000000)
+                },
+                partShape
+            )
+    ) {
+        // Model canvas is the first (bottom) layer, casting the soft shadow and clipped to the part box.
+        ModelBody(
+            prims = modelPrims,
+            modifier = Modifier
+                .fillMaxSize()
+                .shadow(elevation, partShape)
+                .clip(partShape)
+        )
+        // 1. Agent-highlight wash overlay.
+        if (isAgentHighlighted) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF00E5FF).copy(alpha = 0.22f), partShape)
+            )
+        }
+        // 2. Lit-LED halo + bright dome overlay for LED_DOME parts.
+        if (lit && appearance.detail == DetailKind.LED_DOME) {
+            val accent = Color(appearance.accent)
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .background(accent.copy(alpha = 0.35f), CircleShape)
+                    .align(Alignment.Center)
+            )
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .background(accent, CircleShape)
+                    .align(Alignment.Center)
+            )
+        }
+        // 3. NeoPixel live row.
+        if (neoColors != null) {
+            Row(modifier = Modifier.align(Alignment.Center)) {
                 // Live WS2812 colours written by the code (bus.neoPixelColors); dark LED = off.
                 for (c in neoColors) {
-                    val lit = c != 0
+                    val pixelLit = c != 0
                     Box(
                         modifier = Modifier
                             .size((w / (neoColors.size + 1)).coerceAtMost(26f).dp)
                             .padding(2.dp)
-                            .background(if (lit) Color(0xFF000000L or c.toLong()) else Color(0xFF1B1B1B), CircleShape)
-                    )
-                }
-            } else Row(modifier = Modifier.align(Alignment.Center)) {
-                repeat(5) {
-                    Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .padding(1.dp)
-                            .background(Color(appearance.accent), CircleShape)
+                            .background(if (pixelLit) Color(0xFF000000L or c.toLong()) else Color(0xFF1B1B1B), CircleShape)
                     )
                 }
             }
-            else -> Box(
-                modifier = Modifier
-                    .size(w.dp * 0.5f, h.dp * 0.35f)
-                    .background(Color(appearance.accent), RoundedCornerShape(3.dp))
-                    .align(Alignment.Center)
-            )
         }
+        // 4. OLED framebuffer Canvas.
         if (oledPixels != null) {
             // Live SSD1306 framebuffer, scaled to the part's width.
             Canvas(modifier = Modifier.align(Alignment.Center).size((w * 0.8f).dp, (w * 0.8f / 2f).dp)) {
@@ -604,6 +878,7 @@ private fun PartView(
                 }
             }
         }
+        // 5. TFT Canvas.
         if (tftPixels != null) {
             // Live ST7735 framebuffer (160x128 ARGB from the bus), nearest-neighbour scaled.
             val img = remember(tftPixels) {
@@ -617,11 +892,13 @@ private fun PartView(
                 )
             }
         }
+        // 6. Part name Text.
         Text(
             def.name,
-            color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+            color = nameColor, fontSize = 9.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 2.dp)
         )
+        // 7. PinDots + pin labels.
         for (pin in def.pins) {
             val pos = BenchGeometry.partPinPos(def, pin, 0f, 0f)
             val ref = PinRef(placed.instanceId, pin.id)
@@ -641,7 +918,7 @@ private fun PartView(
                 PinSide.RIGHT -> Pt(pos.x - 41, pos.y - 7)
             }
             Box(modifier = Modifier.offset(labelOffset.x.dp, labelOffset.y.dp)) {
-                Text(pin.label, color = Color(0xFFECEFF1), fontSize = 7.sp)
+                Text(pin.label, color = pinLabelColor, fontSize = 7.sp)
             }
         }
     }

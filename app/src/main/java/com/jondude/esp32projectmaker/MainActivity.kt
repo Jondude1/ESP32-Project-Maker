@@ -8,10 +8,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Typography
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -56,12 +65,41 @@ import com.jondude.esp32projectmaker.ui.ProjectMenuPanel
 import com.jondude.esp32projectmaker.ui.ValidationPanel
 import com.jondude.esp32projectmaker.ui.Workbench
 
+private val WarmLightColorScheme = lightColorScheme(
+    primary = Color(0xFF00696D),
+    onPrimary = Color.White,
+    secondary = Color(0xFF8A6D3B),
+    tertiary = Color(0xFF9C5700),
+    background = Color(0xFFFAF6EF),
+    surface = Color(0xFFFFFBF2),
+    surfaceVariant = Color(0xFFEFE8D8),
+    onBackground = Color(0xFF2B2620),
+    onSurface = Color(0xFF2B2620),
+    onSurfaceVariant = Color(0xFF6B6257),
+    outline = Color(0xFFD8CFBB),
+    error = Color(0xFFB3261E)
+)
+
+private val WarmTypography = Typography().let { base ->
+    base.copy(
+        titleMedium = base.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+        titleSmall = base.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+        bodyMedium = base.bodyMedium.copy(fontSize = 14.sp),
+        bodySmall = base.bodySmall.copy(fontSize = 12.5.sp),
+        labelLarge = base.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+        labelSmall = base.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    )
+}
+
 class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            MaterialTheme(
+                colorScheme = WarmLightColorScheme,
+                typography = WarmTypography
+            ) {
                 val sizeClass = calculateWindowSizeClass(this)
                 AppRoot(sizeClass)
             }
@@ -91,11 +129,20 @@ private fun RightPane(vm: AppViewModel, sideTab: SideTab, onTab: (SideTab) -> Un
         Tab(selected = sideTab == SideTab.WORLD, onClick = { onTab(SideTab.WORLD) }, text = { Text("World") })
         Tab(selected = sideTab == SideTab.AGENT, onClick = { onTab(SideTab.AGENT) }, text = { Text("Guide") })
     }
-    when (sideTab) {
-        SideTab.CHECKS -> ValidationPanel(vm)
-        SideTab.CODE -> CodePanel(vm)
-        SideTab.WORLD -> EnvironmentPanel(vm)
-        SideTab.AGENT -> AgentPanel(vm)
+    AnimatedContent(
+        targetState = sideTab,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            (fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 24 }) togetherWith fadeOut(tween(120))
+        },
+        label = "rightPaneTab"
+    ) { tab ->
+        when (tab) {
+            SideTab.CHECKS -> ValidationPanel(vm)
+            SideTab.CODE -> CodePanel(vm)
+            SideTab.WORLD -> EnvironmentPanel(vm)
+            SideTab.AGENT -> AgentPanel(vm)
+        }
     }
 }
 
@@ -110,12 +157,17 @@ private fun UpdateBanner(vm: AppViewModel) {
         else -> return
     }
     Row(
-        modifier = Modifier.fillMaxWidth().background(Color(0xFFE3F2FD)).padding(horizontal = 12.dp, vertical = 2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             if (showUpdate) "$text — Update" else text,
-            fontSize = 13.sp, modifier = Modifier.weight(1f)
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
         )
         if (showUpdate) TextButton(onClick = { vm.startUpdate() }) { Text("Update") }
         if (state !is AppViewModel.UpdateState.Downloading) TextButton(onClick = { vm.dismissUpdate() }) { Text("Dismiss") }
@@ -164,16 +216,26 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
     val medium = sizeClass.widthSizeClass == WindowWidthSizeClass.Medium
     val tablet = expanded || medium
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // Header: project name (tap for the project menu).
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     project.name,
                     style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(end = 8.dp)
                 )
-                Text("ESP32 Project Maker — Phase 3 bench", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "ESP32 Project Maker",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             TextButton(onClick = { sheet = Sheet.PROJECTS }) { Text("Projects") }
             if (!tablet) {
@@ -187,18 +249,27 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
             // Tablet: the bench dominates. Left ~260dp = Boards/Parts switch; right ~320dp = Checks/Code/World/Guide pane.
             // Both are real panes in the row — nothing floats over the bench.
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                Column(modifier = Modifier.width(260.dp).fillMaxHeight()) {
+                Column(modifier = Modifier.width(260.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surface)) {
                     TabRow(selectedTabIndex = leftTab.ordinal) {
                         Tab(selected = leftTab == LeftTab.PARTS, onClick = { leftTab = LeftTab.PARTS }, text = { Text("Parts") })
                         Tab(selected = leftTab == LeftTab.BOARDS, onClick = { leftTab = LeftTab.BOARDS }, text = { Text("Boards") })
                     }
-                    when (leftTab) {
-                        LeftTab.PARTS -> PartsBinPanel(vm)
-                        LeftTab.BOARDS -> BoardPickerPanel(vm)
+                    AnimatedContent(
+                        targetState = leftTab,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            (fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 24 }) togetherWith fadeOut(tween(120))
+                        },
+                        label = "leftPaneTab"
+                    ) { tab ->
+                        when (tab) {
+                            LeftTab.PARTS -> PartsBinPanel(vm)
+                            LeftTab.BOARDS -> BoardPickerPanel(vm)
+                        }
                     }
                 }
                 Workbench(vm, modifier = Modifier.weight(1f).fillMaxHeight())
-                Column(modifier = Modifier.width(320.dp).fillMaxHeight()) {
+                Column(modifier = Modifier.width(320.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surface)) {
                     RightPane(vm, sideTab, { sideTab = it }, errorCount + warnCount)
                 }
             }
@@ -206,26 +277,40 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
             // Mid-width tablet / split screen: bench + ONE inline pane with every tab (still no overlays).
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Workbench(vm, modifier = Modifier.weight(1f).fillMaxHeight())
-                Column(modifier = Modifier.width(300.dp).fillMaxHeight()) {
+                Column(modifier = Modifier.width(300.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surface)) {
                     ScrollableTabRow(selectedTabIndex = mediumTab.ordinal, edgePadding = 0.dp) {
                         for (t in MediumTab.entries) {
                             Tab(selected = mediumTab == t, onClick = { mediumTab = t }, text = { Text(t.label) })
                         }
                     }
-                    when (mediumTab) {
-                        MediumTab.PARTS -> PartsBinPanel(vm)
-                        MediumTab.BOARDS -> BoardPickerPanel(vm)
-                        MediumTab.CHECKS -> ValidationPanel(vm)
-                        MediumTab.CODE -> CodePanel(vm)
-                        MediumTab.WORLD -> EnvironmentPanel(vm)
-                        MediumTab.GUIDE -> AgentPanel(vm)
+                    AnimatedContent(
+                        targetState = mediumTab,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            (fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 24 }) togetherWith fadeOut(tween(120))
+                        },
+                        label = "mediumPaneTab"
+                    ) { tab ->
+                        when (tab) {
+                            MediumTab.PARTS -> PartsBinPanel(vm)
+                            MediumTab.BOARDS -> BoardPickerPanel(vm)
+                            MediumTab.CHECKS -> ValidationPanel(vm)
+                            MediumTab.CODE -> CodePanel(vm)
+                            MediumTab.WORLD -> EnvironmentPanel(vm)
+                            MediumTab.GUIDE -> AgentPanel(vm)
+                        }
                     }
                 }
             }
         } else {
             // Phone: bench fills the screen; everything else is a bottom sheet.
             Workbench(vm, modifier = Modifier.weight(1f).fillMaxWidth())
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
                 TextButton(onClick = { sheet = Sheet.PARTS }, modifier = Modifier.weight(1f)) { Text("Parts") }
                 TextButton(onClick = { sheet = Sheet.CHECKS }, modifier = Modifier.weight(1f)) {
                     Row {
@@ -243,7 +328,11 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
     }
 
     if (sheet != null) {
-        ModalBottomSheet(onDismissRequest = { sheet = null; packStatus = null }) {
+        ModalBottomSheet(
+            onDismissRequest = { sheet = null; packStatus = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
             when (sheet) {
                 Sheet.PROJECTS -> ProjectMenuPanel(
                     vm,
@@ -277,6 +366,7 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
         var name by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showNew = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("New project") },
             text = {
                 OutlinedTextField(
@@ -299,6 +389,7 @@ private fun AppRoot(sizeClass: WindowSizeClass) {
         var name by remember { mutableStateOf(project.name) }
         AlertDialog(
             onDismissRequest = { showRename = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Rename project") },
             text = {
                 OutlinedTextField(

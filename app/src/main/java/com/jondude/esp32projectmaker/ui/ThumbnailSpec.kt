@@ -20,7 +20,8 @@ data class ThumbSpec(
     val shape: ShapeKind,
     /** Body width / height. */
     val aspect: Float,
-    val dots: List<ThumbDot>
+    val dots: List<ThumbDot>,
+    val prims: List<DrawPrim>
 )
 
 private const val INSET = 0.08f
@@ -32,7 +33,7 @@ fun partThumbSpec(def: PartDef): ThumbSpec {
         val p = BenchGeometry.partPinPos(def, pin, 0f, 0f)
         ThumbDot(INSET + (1 - 2 * INSET) * (p.x / w), INSET + (1 - 2 * INSET) * (p.y / h), pin.role)
     }
-    return ThumbSpec(a.fill, a.accent, a.shape, w / h, dots)
+    return ThumbSpec(a.fill, a.accent, a.shape, w / h, dots, partModelSpec(def))
 }
 
 /** Stylised board body (not the true, very tall bench aspect) with the board's real left/right/top/bottom pin counts. */
@@ -43,5 +44,5 @@ fun boardThumbSpec(board: BoardDef): ThumbSpec {
         val p = BenchGeometry.boardPinPos(board, pin, 0f, 0f)
         ThumbDot(INSET + (1 - 2 * INSET) * (p.x / w), INSET + (1 - 2 * INSET) * (p.y / h), pin.role)
     }
-    return ThumbSpec(a.fill, a.accent, a.shape, 0.62f, dots)
+    return ThumbSpec(a.fill, a.accent, a.shape, 0.62f, dots, boardModelSpec(board))
 }

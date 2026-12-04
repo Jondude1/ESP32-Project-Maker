@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,15 +59,49 @@ import com.jondude.esp32projectmaker.data.WIRE_PALETTE
 import com.jondude.esp32projectmaker.data.boardById
 import com.jondude.esp32projectmaker.domain.Severity
 
+private val EditorSurface = Color(0xFF2E2A26)
+private val EditorText = Color(0xFFF5EFE4)
+private val EditorPlaceholder = Color(0xFFB0A69B)
+private val EditorBorder = Color(0xFF5A534B)
+private val EditorLabelFocused = Color(0xFF00898E)
+private val EditorLabelUnfocused = Color(0xFF8A8073)
+
+@Composable
+private fun editorFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = EditorSurface,
+    unfocusedContainerColor = EditorSurface,
+    focusedTextColor = EditorText,
+    unfocusedTextColor = EditorText,
+    cursorColor = EditorText,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = EditorBorder,
+    focusedLabelColor = EditorLabelFocused,
+    unfocusedLabelColor = EditorLabelUnfocused,
+    focusedPlaceholderColor = EditorPlaceholder,
+    unfocusedPlaceholderColor = EditorPlaceholder
+)
+
 @Composable
 fun BoardPickerPanel(vm: AppViewModel) {
     val project by vm.project.collectAsState()
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(8.dp)
+    ) {
         item {
-            Text("Board", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(4.dp))
+            Text(
+                "Board",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(4.dp)
+            )
             Text(
                 "Pin-accurate data: GPIO numbers, ADC/DAC/touch, input-only and strapping pins all follow the datasheets.",
-                fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(4.dp)
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(4.dp)
             )
         }
         items(ALL_BOARDS) { board ->
@@ -76,8 +111,9 @@ fun BoardPickerPanel(vm: AppViewModel) {
                     .fillMaxWidth()
                     .padding(vertical = 3.dp)
                     .background(
-                        if (isCurrent) Color(0xFFD1C4E9) else Color(0xFFF5F5F5),
-                        RoundedCornerShape(6.dp)
+                        if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                        RoundedCornerShape(8.dp)
                     )
                     .clickable { vm.changeBoard(board.id) }
                     .padding(10.dp)
@@ -85,10 +121,27 @@ fun BoardPickerPanel(vm: AppViewModel) {
                 Row {
                     BoardThumbnail(board)
                     Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
-                        Text(board.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text(board.chip, fontSize = 11.sp, color = Color(0xFF6A1B9A))
-                        Text(board.description, fontSize = 11.sp, color = Color.DarkGray, maxLines = 2)
-                        Text("${board.pins.size} pins", fontSize = 10.sp, color = Color.Gray)
+                        Text(
+                            board.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            board.chip,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            board.description,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
+                        )
+                        Text(
+                            "${board.pins.size} pins",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -101,24 +154,50 @@ fun PartsBinPanel(vm: AppViewModel) {
     val wireColor by vm.wireColor.collectAsState()
     val runState by vm.runState.collectAsState()
     val canEdit = RunLock.canEdit(runState)
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(8.dp)
+    ) {
         item {
-            Text("Parts bin", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(4.dp))
-            Text("Wire colour for the next wire:", fontSize = 12.sp, modifier = Modifier.padding(4.dp))
+            Text(
+                "Parts bin",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(4.dp)
+            )
+            Text(
+                "Wire colour for the next wire:",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(4.dp)
+            )
             Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     modifier = Modifier
-                        .background(if (wireColor == null) Color(0xFFB0BEC5) else Color(0xFFECEFF1), RoundedCornerShape(4.dp))
+                        .background(
+                            if (wireColor == null) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            RoundedCornerShape(4.dp)
+                        )
                         .clickable { vm.setWireColor(null) }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
-                ) { Text("Auto", fontSize = 11.sp) }
+                ) {
+                    Text(
+                        "Auto",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
                 for (hex in WIRE_PALETTE) {
+                    val checkTint = if (hex.equals("#FAFAFA", ignoreCase = true)) Color(0xFF2B2620) else Color.White
                     Box(
                         modifier = Modifier
                             .background(hexColor(hex), RoundedCornerShape(4.dp))
                             .clickable { vm.setWireColor(hex) }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) { Text(if (wireColor == hex) "✓" else " ", fontSize = 11.sp, color = Color.White) }
+                    ) { Text(if (wireColor == hex) "✓" else " ", fontSize = 11.sp, color = checkTint) }
                 }
             }
         }
@@ -126,8 +205,10 @@ fun PartsBinPanel(vm: AppViewModel) {
         for ((category, parts) in byCategory) {
             item {
                 Text(
-                    category, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp, start = 4.dp)
+                    category,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = 4.dp)
                 )
             }
             items(parts) { part ->
@@ -135,20 +216,32 @@ fun PartsBinPanel(vm: AppViewModel) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 2.dp)
-                        .background(Color(0xFFF5F5F5), RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
                         .clickable { vm.addPart(part.id) }
                         .padding(8.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
                 ) {
                     PartThumbnail(part)
                     Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
-                        Text(part.name, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Text(part.description, fontSize = 10.sp, color = Color.DarkGray, maxLines = 2)
+                        Text(
+                            part.name,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            part.description,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
+                        )
                     }
                     Text(
-                        "+ Add", fontSize = 12.sp,
-                        color = if (canEdit) Color(0xFF1565C0) else Color.Gray,
-                        modifier = Modifier.padding(start = 6.dp)
+                        "+ Add",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (canEdit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp)
                     )
                 }
             }
@@ -161,8 +254,18 @@ fun ValidationPanel(vm: AppViewModel) {
     val findings by vm.findings.collectAsState()
     val errors = findings.count { it.severity == Severity.ERROR }
     val warnings = findings.count { it.severity == Severity.WARNING }
-    Column(modifier = Modifier.fillMaxSize().padding(8.dp)) {
-        Text("Checks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(4.dp))
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(8.dp)
+    ) {
+        Text(
+            "Checks",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(4.dp)
+        )
         Text(
             when {
                 errors > 0 -> "$errors error(s), $warnings warning(s) — fix the errors before building this for real."
@@ -170,28 +273,43 @@ fun ValidationPanel(vm: AppViewModel) {
                 findings.isEmpty() -> "All checks pass. This bench is wired the way it should be."
                 else -> "No errors or warnings — just notes below."
             },
-            fontSize = 12.sp, modifier = Modifier.padding(4.dp)
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(4.dp)
         )
         LazyColumn {
             items(findings) { f ->
-                val (bg, label) = when (f.severity) {
-                    Severity.ERROR -> Color(0xFFFFCDD2) to "ERROR"
-                    Severity.WARNING -> Color(0xFFFFECB3) to "WARNING"
-                    Severity.INFO -> Color(0xFFBBDEFB) to "NOTE"
-                    Severity.HINT -> Color(0xFFC8E6C9) to "HINT"
+                val (bg, label, labelColor) = when (f.severity) {
+                    Severity.ERROR -> Triple(Color(0xFFFFCDD2), "ERROR", Color(0xFFB3261E))
+                    Severity.WARNING -> Triple(Color(0xFFFFECB3), "WARNING", Color(0xFF8A5000))
+                    Severity.INFO -> Triple(Color(0xFFBBDEFB), "NOTE", Color(0xFF1565C0))
+                    Severity.HINT -> Triple(Color(0xFFC8E6C9), "HINT", Color(0xFF2E7D32))
                 }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .background(bg, RoundedCornerShape(6.dp))
-                        .padding(9.dp)
+                        .padding(vertical = 4.dp)
+                        .background(bg, RoundedCornerShape(10.dp))
+                        .padding(12.dp)
                 ) {
-                    Text(label, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text(f.message, fontSize = 12.sp)
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = labelColor
+                    )
+                    Text(
+                        f.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     if (f.fix != null) {
-                        Spacer(Modifier.height(3.dp))
-                        Text("Fix: ${f.fix}", fontSize = 11.sp, color = Color(0xFF37474F))
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Fix: ${f.fix}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -203,11 +321,11 @@ fun ValidationPanel(vm: AppViewModel) {
 private fun BenchCoreStatusLine(status: BenchCoreStatus, detail: String?) {
     val (label, color) = when (status) {
         BenchCoreStatus.REACHABLE -> "BenchCore: reachable" to Color(0xFF2E7D32)
-        BenchCoreStatus.NOT_CHECKED -> "BenchCore: not checked" to Color.Gray
+        BenchCoreStatus.NOT_CHECKED -> "BenchCore: not checked" to MaterialTheme.colorScheme.onSurfaceVariant
         BenchCoreStatus.UNREACHABLE -> "BenchCore: unreachable" to Color(0xFF8D6E63)
     }
     val text = if (!detail.isNullOrBlank()) "$label ($detail)" else label
-    Text(text, fontSize = 11.sp, color = color)
+    Text(text, style = MaterialTheme.typography.labelSmall, color = color)
 }
 
 @Composable
@@ -241,36 +359,62 @@ fun CodePanel(vm: AppViewModel) {
     }
     var serialInput by remember { mutableStateOf("") }
 
-    Column(modifier = Modifier.fillMaxSize().padding(14.dp).verticalScroll(rememberScrollState())) {
-        Text("Code", style = MaterialTheme.typography.titleMedium)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
+        Text(
+            "Code",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
         Spacer(Modifier.height(8.dp))
-        Text("main.py", fontWeight = FontWeight.Bold, fontSize = 13.sp, fontFamily = mono)
-        Text("MicroPython — the project's code is main.py; Run starts it like a boot.", fontSize = 11.sp, color = Color.DarkGray)
-        Text("Runtime: ${vm.runtimeLabel}", fontSize = 12.sp, color = Color.DarkGray)
+        Text(
+            "main.py",
+            style = MaterialTheme.typography.titleSmall,
+            fontFamily = mono,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            "MicroPython — the project's code is main.py; Run starts it like a boot.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            "Runtime: ${vm.runtimeLabel}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Text(
             "Your Python really runs and drives this bench. Stop is cooperative; the machine module covers Pin, ADC, PWM, I2C, SPI, UART and Timer (no Pin.irq).",
-            fontSize = 11.sp, color = Color.DarkGray
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = project.microPythonCode,
             onValueChange = { vm.updateCode(it) },
             modifier = Modifier.fillMaxWidth(),
             minLines = 10,
             textStyle = TextStyle(fontFamily = mono, fontSize = 12.sp),
+            colors = editorFieldColors(),
             label = { Text("main.py", fontFamily = mono, fontSize = 11.sp) },
             placeholder = { Text("# write MicroPython here, or load the demo example", fontFamily = mono, fontSize = 12.sp) }
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { vm.loadDemoScript() }, enabled = !mpRunning) { Text("Load demo example") }
             Button(onClick = { vm.runCode() }, enabled = !mpRunning) { Text("Run") }
             Button(onClick = { vm.stopCode() }, enabled = mpRunning) { Text("Stop") }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             "Console / Serial monitor — shared by MicroPython print() and Arduino Serial runs.",
-            fontSize = 11.sp, color = Color.DarkGray
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -282,27 +426,36 @@ fun CodePanel(vm: AppViewModel) {
                     RunState.FINISHED -> "finished"
                     RunState.ERROR -> "stopped with an error"
                 },
-                fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp)
+                style = MaterialTheme.typography.bodySmall,
+                color = when (runState) {
+                    RunState.RUNNING -> Color(0xFF2E7D32)
+                    RunState.ERROR -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.padding(top = 12.dp)
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         val scroll = rememberScrollState()
         LaunchedEffect(console.size) { scroll.scrollTo(scroll.maxValue) }
         Box(
-            modifier = Modifier.fillMaxWidth().height(180.dp)
-                .background(Color(0xFF101418), RoundedCornerShape(6.dp)).padding(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(180.dp)
+                .background(EditorSurface, RoundedCornerShape(10.dp))
+                .padding(8.dp)
         ) {
             Text(
                 if (console.isEmpty()) "(console / Serial monitor - print(), Serial output and compiler messages appear here)" else console.joinToString("\n"),
-                color = Color(0xFFB8E6B8), fontFamily = mono, fontSize = 11.sp,
+                color = EditorText, fontFamily = mono, fontSize = 11.sp,
                 modifier = Modifier.verticalScroll(scroll)
             )
         }
         if (arduinoRunning) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
@@ -326,35 +479,44 @@ fun CodePanel(vm: AppViewModel) {
         }
         Text(
             "No REPL yet — a live Python prompt after Stop is a named follow-on (the interpreter is torn down at the end of each run).",
-            fontSize = 10.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp)
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp)
         )
 
-        Spacer(Modifier.height(14.dp))
-        HorizontalDivider()
+        Spacer(Modifier.height(16.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Spacer(Modifier.height(12.dp))
 
-        Text("Arduino C++ (BenchCore)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(
+            "Arduino C++ (BenchCore)",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
         Text(
             "Sketches compile and run on the home stack (BenchCore on Athena) against a simulated Arduino core, with pin states and Serial streamed live to this bench.",
-            fontSize = 11.sp, color = Color.DarkGray
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(4.dp))
         BenchCoreStatusLine(benchCoreStatus, benchCoreDetail)
         Text(
             "Server: $benchCoreAddress (change in Projects)",
-            fontSize = 10.sp, color = Color.Gray
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = project.arduinoCode,
             onValueChange = { vm.updateArduinoCode(it) },
             modifier = Modifier.fillMaxWidth(),
             minLines = 10,
             textStyle = TextStyle(fontFamily = mono, fontSize = 12.sp),
+            colors = editorFieldColors(),
             label = { Text("sketch.ino", fontFamily = mono, fontSize = 11.sp) },
             placeholder = { Text("// write Arduino C++ here, or load the Arduino demo", fontFamily = mono, fontSize = 12.sp) }
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = librariesText,
             onValueChange = { text ->
@@ -367,7 +529,7 @@ fun CodePanel(vm: AppViewModel) {
             label = { Text("Libraries (one per line)", fontSize = 11.sp) },
             placeholder = { Text("Adafruit GFX Library\nAdafruit SSD1306\nDHT sensor library", fontFamily = mono, fontSize = 11.sp) }
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { vm.loadArduinoDemo() }) { Text("Load Arduino demo") }
             Button(onClick = { vm.stopArduino() }, enabled = arduinoRunning) { Text("Stop") }
@@ -377,19 +539,30 @@ fun CodePanel(vm: AppViewModel) {
             onClick = { vm.runArduino() },
             modifier = Modifier.fillMaxWidth()
         ) { Text("Compile & run on BenchCore") }
-        Spacer(Modifier.height(10.dp))
-        Text("Supported on BenchCore", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Supported on BenchCore",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
         Text(
             "Library names must match this list — anything else fails loudly before compiling (nothing is stubbed).",
-            fontSize = 10.sp, color = Color.Gray
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(4.dp))
         for (lib in benchCoreLibraries) {
             val tag = if (lib.type == "core") "core" else lib.version.ifBlank { "library" }
             Column(modifier = Modifier.padding(vertical = 2.dp)) {
-                Text("${lib.name} ($tag)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = mono)
+                Text(
+                    "${lib.name} ($tag)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = mono,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 if (lib.note.isNotBlank()) {
-                    Text(lib.note, fontSize = 10.sp, color = Color.DarkGray)
+                    Text(lib.note, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -402,12 +575,22 @@ fun EnvironmentPanel(vm: AppViewModel) {
     val env by vm.environment.collectAsState()
     @Composable
     fun slider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
-        Text(label, fontSize = 12.sp)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
         Slider(value = value, onValueChange = onChange, valueRange = range)
     }
-    Column(modifier = Modifier.fillMaxSize().padding(14.dp).verticalScroll(rememberScrollState())) {
-        Text("World", style = MaterialTheme.typography.titleMedium)
-        Text("Sensors read these values live, even while code runs.", fontSize = 12.sp, color = Color.DarkGray)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
+        Text("World", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text(
+            "Sensors read these values live, even while code runs.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Spacer(Modifier.height(8.dp))
         slider("Temperature: %.1f °C".format(env.temperatureC), env.temperatureC.toFloat(), 0f..50f) { v ->
             vm.setWorld("temperature", v.toDouble()) { it.copy(temperatureC = (Math.round(v * 10) / 10.0)) }
@@ -425,17 +608,27 @@ fun EnvironmentPanel(vm: AppViewModel) {
             vm.setWorld("value", v.toDouble()) { it.copy(potPct = Math.round(v)) }
         }
         Row {
-            Text("Motion (PIR)", modifier = Modifier.weight(1f).padding(top = 12.dp), fontSize = 12.sp)
+            Text(
+                "Motion (PIR)",
+                modifier = Modifier.weight(1f).padding(top = 12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             Switch(checked = env.motion, onCheckedChange = { m -> vm.setWorld("motion", if (m) 1.0 else 0.0) { it.copy(motion = m) } })
         }
         val controls = vm.partControls()
         if (controls.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            Text("Part controls on this bench", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text(
+                "Part controls on this bench",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             Text(
                 "Named controls the sliders above drive (the same names the guide will call): " +
                     controls.joinToString(", ") { "${it.instanceId}.${it.name}" },
-                fontSize = 11.sp, color = Color.DarkGray
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -445,13 +638,13 @@ fun EnvironmentPanel(vm: AppViewModel) {
 private fun HermesStatusLine(status: HermesStatus, detail: String?) {
     val (label, color) = when (status) {
         HermesStatus.READY -> "Guide: ready" to Color(0xFF2E7D32)
-        HermesStatus.NOT_CONFIGURED -> "Guide: not configured" to Color(0xFF546E7A)
-        HermesStatus.BAD_TOKEN -> "Guide: bad token" to Color(0xFFB71C1C)
+        HermesStatus.NOT_CONFIGURED -> "Guide: not configured" to MaterialTheme.colorScheme.onSurfaceVariant
+        HermesStatus.BAD_TOKEN -> "Guide: bad token" to MaterialTheme.colorScheme.error
         HermesStatus.UNREACHABLE -> "Guide: unreachable" to Color(0xFF8D6E63)
-        HermesStatus.CHECKING -> "Guide: checking…" to Color(0xFF1565C0)
+        HermesStatus.CHECKING -> "Guide: checking…" to MaterialTheme.colorScheme.primary
     }
     val text = if (!detail.isNullOrBlank()) "$label — $detail" else label
-    Text(text, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = color)
+    Text(text, style = MaterialTheme.typography.labelSmall, color = color)
 }
 
 @Composable
@@ -476,26 +669,32 @@ fun AgentPanel(vm: AppViewModel) {
         vm.refreshHermes()
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(12.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
         // ------------------------------------------------------------ Section 1: Guide
-        Text("AI Guide", style = MaterialTheme.typography.titleMedium)
+        Text("AI Guide", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(4.dp))
         HermesStatusLine(hermesStatus, hermesDetail)
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
 
         if (hermesStatus == HermesStatus.NOT_CONFIGURED || hermesStatus == HermesStatus.BAD_TOKEN) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFFF3F6F9), RoundedCornerShape(8.dp))
-                    .padding(10.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
+                    .padding(12.dp)
             ) {
                 Text(
                     "Enter your Nexus hub token once — Hermes credentials are provisioned automatically.",
-                    fontSize = 11.sp,
-                    color = Color.DarkGray
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = tokenDraft,
                     onValueChange = { tokenDraft = it },
@@ -504,7 +703,7 @@ fun AgentPanel(vm: AppViewModel) {
                     visualTransformation = PasswordVisualTransformation(),
                     label = { Text("Hub token", fontSize = 11.sp) }
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = {
                         val trimmed = tokenDraft.trim()
@@ -527,18 +726,18 @@ fun AgentPanel(vm: AppViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(240.dp)
-                .background(Color(0xFFF7F8FA), RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
                 .padding(8.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxSize().verticalScroll(transcriptScroll),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (transcript.isEmpty()) {
                     Text(
                         "Ask the guide about your bench — place parts, wire circuits, write code, or explain checks. Every action is shown live, announced here, and undoable.",
-                        fontSize = 11.sp,
-                        color = Color.Gray
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
                     for (entry in transcript) {
@@ -546,47 +745,46 @@ fun AgentPanel(vm: AppViewModel) {
                             is TranscriptEntry.User -> Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(Color(0xFFE3F2FD), RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
                                     .padding(8.dp)
                             ) {
-                                Text("You", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0D47A1))
-                                Text(entry.text, fontSize = 12.sp)
+                                Text("You", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text(entry.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                             }
                             is TranscriptEntry.AgentSaid -> Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(Color(0xFFFFFFFF), RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
                                     .padding(8.dp)
                             ) {
-                                Text("Guide", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A148C))
-                                Text(entry.text, fontSize = 12.sp)
+                                Text("Guide", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                                Text(entry.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                             }
                             is TranscriptEntry.AgentDid -> Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(
                                         if (entry.ok) Color(0xFFE8F5E9) else Color(0xFFFFEBEE),
-                                        RoundedCornerShape(6.dp)
+                                        RoundedCornerShape(8.dp)
                                     )
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = if (entry.ok) "🔧 ✓ ${entry.announcement}" else "🔧 ✗ ${entry.announcement}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (entry.ok) Color(0xFF1B5E20) else Color(0xFFB71C1C)
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (entry.ok) Color(0xFF1B5E20) else MaterialTheme.colorScheme.error
                                 )
                             }
                             is TranscriptEntry.Note -> Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(Color(0xFFFFF8E1), RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .background(Color(0xFFFFF8E1), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     entry.text,
-                                    fontSize = 11.sp,
+                                    style = MaterialTheme.typography.labelSmall,
                                     fontStyle = FontStyle.Italic,
                                     color = Color(0xFF5D4037)
                                 )
@@ -598,20 +796,24 @@ fun AgentPanel(vm: AppViewModel) {
         }
 
         if (agentBusy) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                Text("Guide is thinking…", fontSize = 11.sp, color = Color.DarkGray)
+                Text(
+                    "Guide is thinking…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedTextField(
@@ -634,10 +836,10 @@ fun AgentPanel(vm: AppViewModel) {
             ) { Text("Send") }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(
                 onClick = { vm.undoLastAgentAction() },
@@ -651,12 +853,12 @@ fun AgentPanel(vm: AppViewModel) {
         }
 
         // ------------------------------------------------------------ Section 2: Teach
-        Spacer(Modifier.height(14.dp))
-        HorizontalDivider()
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(16.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Spacer(Modifier.height(12.dp))
 
-        Text("Teach", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(6.dp))
+        Text("Teach", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        Spacer(Modifier.height(8.dp))
 
         val activeTeach = teachState
         if (activeTeach == null) {
@@ -665,12 +867,12 @@ fun AgentPanel(vm: AppViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFFF3E5F5), RoundedCornerShape(8.dp))
-                    .padding(10.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
+                    .padding(12.dp)
             ) {
-                Text(lesson.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(lesson.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(2.dp))
-                Text(lesson.summary, fontSize = 11.sp, color = Color.DarkGray)
+                Text(lesson.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 if (boardMatches) {
                     Button(onClick = { vm.startLesson(lesson) }) {
@@ -680,10 +882,10 @@ fun AgentPanel(vm: AppViewModel) {
                     Text(
                         teachMismatch
                             ?: "This lesson uses ${boardById(lesson.requiredBoardId).name}, but the open project uses ${boardById(project.boardId).name}.",
-                        fontSize = 11.sp,
-                        color = Color(0xFF5D4037)
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Button(onClick = { vm.startLessonOnFreshBoard(lesson) }) {
                         Text("Open fresh DevKitC project")
                     }
@@ -693,38 +895,38 @@ fun AgentPanel(vm: AppViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFFF3E5F5), RoundedCornerShape(8.dp))
-                    .padding(10.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
+                    .padding(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(activeTeach.lesson.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text(activeTeach.progressLabel, fontSize = 11.sp, color = Color(0xFF4A148C))
+                    Text(activeTeach.lesson.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text(activeTeach.progressLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
                 if (!activeTeach.lastExplainAfter.isNullOrBlank() && !activeTeach.finished) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         "What that block just did: ${activeTeach.lastExplainAfter}",
-                        fontSize = 11.sp,
+                        style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF1B5E20),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFFE8F5E9), RoundedCornerShape(6.dp))
-                            .padding(6.dp)
+                            .background(Color(0xFFE8F5E9), RoundedCornerShape(8.dp))
+                            .padding(8.dp)
                     )
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 val step = activeTeach.currentStep
                 if (activeTeach.finished || step == null) {
-                    Text("Lesson complete!", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF1B5E20))
+                    Text("Lesson complete!", style = MaterialTheme.typography.titleSmall, color = Color(0xFF1B5E20))
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Your bench stays right as you built it. Keep experimenting with the World sliders or ask the Guide to extend it.",
-                        fontSize = 11.sp,
-                        color = Color.DarkGray
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -732,25 +934,25 @@ fun AgentPanel(vm: AppViewModel) {
                         OutlinedButton(onClick = { vm.exitLesson() }) { Text("Exit lesson") }
                     }
                 } else {
-                    Text(step.title, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    Text(step.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(4.dp))
-                    Text(step.instruction, fontSize = 12.sp, color = Color(0xFF263238))
+                    Text(step.instruction, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                     if (step is LessonStep.SetCode && step.explainBefore.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text(
                             step.explainBefore,
-                            fontSize = 11.sp,
-                            color = Color(0xFF37474F),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xFFFFFFFF), RoundedCornerShape(6.dp))
-                                .padding(6.dp)
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
+                                .padding(8.dp)
                         )
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (activeTeach.canDoForMe) {
                             Button(
@@ -774,9 +976,9 @@ fun AgentPanel(vm: AppViewModel) {
         }
 
         // ------------------------------------------------------------ Section 3: Live session (Brief C)
-        Spacer(Modifier.height(14.dp))
-        HorizontalDivider()
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(16.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Spacer(Modifier.height(12.dp))
 
         LiveSessionSection(
             state = liveSession,
@@ -806,8 +1008,8 @@ private fun LiveSessionSection(
     val (badgeLabel, badgeBg, badgeFg) = when (state.status) {
         LiveSessionStatus.ON -> Triple("● ON", Color(0xFF2E7D32), Color.White)
         LiveSessionStatus.CONNECTING -> Triple("CONNECTING…", Color(0xFF1565C0), Color.White)
-        LiveSessionStatus.ERROR -> Triple("ERROR", Color(0xFFB71C1C), Color.White)
-        LiveSessionStatus.OFF -> Triple("OFF", Color(0xFFE0E0E0), Color(0xFF424242))
+        LiveSessionStatus.ERROR -> Triple("ERROR", MaterialTheme.colorScheme.error, Color.White)
+        LiveSessionStatus.OFF -> Triple("OFF", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
     Row(
@@ -815,13 +1017,13 @@ private fun LiveSessionSection(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("Live session", style = MaterialTheme.typography.titleMedium)
+        Text("Live session", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         Box(
             modifier = Modifier
                 .background(badgeBg, RoundedCornerShape(12.dp))
                 .padding(horizontal = 10.dp, vertical = 3.dp)
         ) {
-            Text(badgeLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = badgeFg)
+            Text(badgeLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = badgeFg)
         }
     }
     Spacer(Modifier.height(4.dp))
@@ -833,13 +1035,13 @@ private fun LiveSessionSection(
     }
     Text(
         statusLine,
-        fontSize = 11.sp,
+        style = MaterialTheme.typography.labelSmall,
         fontWeight = if (state.status == LiveSessionStatus.ON || state.status == LiveSessionStatus.ERROR) FontWeight.Medium else FontWeight.Normal,
         color = when (state.status) {
             LiveSessionStatus.ON -> Color(0xFF1B5E20)
-            LiveSessionStatus.ERROR -> Color(0xFFB71C1C)
+            LiveSessionStatus.ERROR -> MaterialTheme.colorScheme.error
             LiveSessionStatus.CONNECTING -> Color(0xFF1565C0)
-            LiveSessionStatus.OFF -> Color.Gray
+            LiveSessionStatus.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
         }
     )
     Spacer(Modifier.height(8.dp))
@@ -848,10 +1050,10 @@ private fun LiveSessionSection(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                if (state.status == LiveSessionStatus.ON) Color(0xFFE8F5E9) else Color(0xFFF3F6F9),
-                RoundedCornerShape(8.dp)
+                if (state.status == LiveSessionStatus.ON) Color(0xFFE8F5E9) else MaterialTheme.colorScheme.surfaceVariant,
+                RoundedCornerShape(10.dp)
             )
-            .padding(10.dp)
+            .padding(12.dp)
     ) {
         OutlinedTextField(
             value = addressDraft,
@@ -862,7 +1064,7 @@ private fun LiveSessionSection(
             textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
             label = { Text("Relay address", fontSize = 11.sp) }
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = tokenDraft,
             onValueChange = onTokenChange,
@@ -912,11 +1114,24 @@ fun ProjectMenuPanel(
     val benchCoreStatus by vm.benchCoreStatus.collectAsState()
     val benchCoreDetail by vm.benchCoreStatusDetail.collectAsState()
     var addrDraft by remember(benchCoreAddress) { mutableStateOf(benchCoreAddress) }
-    Column(modifier = Modifier.fillMaxSize().padding(10.dp).verticalScroll(rememberScrollState())) {
-        Text("Projects", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(4.dp))
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(12.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
+        Text(
+            "Projects",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(4.dp)
+        )
         Text(
             "Board on the bench: ${boardById(current.boardId).name}",
-            fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(4.dp)
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(4.dp)
         )
         for (p in projects) {
             Row(
@@ -924,35 +1139,44 @@ fun ProjectMenuPanel(
                     .fillMaxWidth()
                     .padding(vertical = 3.dp)
                     .background(
-                        if (p.id == current.id) Color(0xFFD1C4E9) else Color(0xFFF5F5F5),
-                        RoundedCornerShape(6.dp)
+                        if (p.id == current.id) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                        RoundedCornerShape(8.dp)
                     )
                     .clickable { vm.openProject(p.id) }
-                    .padding(10.dp),
+                    .padding(12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(p.name, fontSize = 13.sp, fontWeight = if (p.id == current.id) FontWeight.Bold else FontWeight.Normal)
+                Text(
+                    p.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (p.id == current.id) FontWeight.SemiBold else FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 if (p.id != current.id && projects.size > 1) {
                     Text(
-                        "Delete", fontSize = 12.sp, color = Color(0xFFB71C1C),
+                        "Delete",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.clickable { vm.deleteProject(p.id) }
                     )
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Button(onClick = onNewProject, modifier = Modifier.fillMaxWidth()) { Text("New project") }
-        Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = onRename, modifier = Modifier.fillMaxWidth()) { Text("Rename current project") }
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider()
         Spacer(Modifier.height(8.dp))
-        Text("Bench packs", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        OutlinedButton(onClick = onRename, modifier = Modifier.fillMaxWidth()) { Text("Rename current project") }
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Spacer(Modifier.height(8.dp))
+        Text("Bench packs", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
         Text(
             "Share this project (board, parts, wires and code) as a single JSON file, or import one as a new project.",
-            fontSize = 11.sp, color = Color.Gray
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -964,17 +1188,18 @@ fun ProjectMenuPanel(
             Spacer(Modifier.height(4.dp))
             Text(
                 packStatus.second,
-                fontSize = 11.sp,
-                color = if (packStatus.first) Color(0xFF2E7D32) else Color(0xFFB71C1C)
+                style = MaterialTheme.typography.labelSmall,
+                color = if (packStatus.first) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
             )
         }
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider()
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Spacer(Modifier.height(8.dp))
-        Text("BenchCore address", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text("BenchCore address", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
         Text(
             "WebSocket endpoint for Arduino C++ builds (persisted on this device).",
-            fontSize = 11.sp, color = Color.Gray
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(4.dp))
         OutlinedTextField(
@@ -994,24 +1219,25 @@ fun ProjectMenuPanel(
             OutlinedButton(onClick = { vm.updateBenchCoreAddress(addrDraft) }) { Text("Save & check") }
             BenchCoreStatusLine(benchCoreStatus, benchCoreDetail)
         }
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider()
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Spacer(Modifier.height(8.dp))
         val update by vm.updateState.collectAsState()
         OutlinedButton(onClick = { vm.checkForUpdates(manual = true) }, modifier = Modifier.fillMaxWidth()) {
             Text("Check for updates (installed ${vm.installedVersion})")
         }
         when (val u = update) {
-            is AppViewModel.UpdateState.Checking -> Text("Checking…", fontSize = 11.sp, color = Color.Gray)
-            is AppViewModel.UpdateState.UpToDate -> Text("You're on the latest version.", fontSize = 11.sp, color = Color.Gray)
-            is AppViewModel.UpdateState.Failed -> Text(u.message, fontSize = 11.sp, color = Color(0xFFB71C1C))
-            is AppViewModel.UpdateState.Available -> Text("Version ${u.release.version} is available — use the banner at the top.", fontSize = 11.sp, color = Color.Gray)
+            is AppViewModel.UpdateState.Checking -> Text("Checking…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            is AppViewModel.UpdateState.UpToDate -> Text("You're on the latest version.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            is AppViewModel.UpdateState.Failed -> Text(u.message, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            is AppViewModel.UpdateState.Available -> Text("Version ${u.release.version} is available — use the banner at the top.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else -> Unit
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Text(
             "Projects autosave to this device as you work.",
-            fontSize = 11.sp, color = Color.Gray
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
