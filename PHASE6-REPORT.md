@@ -319,11 +319,67 @@ Coordinator record, written incrementally per slice. Baseline: v0.5.0,
   E's last piece) was still resolving on Athena — F's scope is the
   app's appearance only and does not depend on that service.
 
-## Delivery — v0.6.0
-- (pending — only after Slice F passes verification)
+## Delivery — v0.6.0 — DONE
+- Final verification (coordinator): forced clean rerun **204/204
+  tests, 19 suites, 0 failures/errors/skipped** + assembleDebug
+  green, with versionName 0.6.0 / versionCode 7.
+- Commit 61ff309e on GitHub main (built on the remote head — the
+  repo had gained a Zigbee-spec commit from another session after
+  v0.5.0; its SPEC.md proved byte-identical to the workspace's, so
+  no merge was needed), tag v0.6.0, remote-tree comparison after
+  push: **430/430 blobs identical, zero diffs**.
+- CI "Release" workflow: success. GitHub Release v0.6.0 published
+  with ESP32ProjectMaker-v0.6.0.apk (18,846,367 bytes):
+  https://github.com/Jondude1/ESP32-Project-Maker/releases/download/v0.6.0/ESP32ProjectMaker-v0.6.0.apk
+  The in-app updater will offer it on the Tab.
+- Services live: BenchCore 0.1.1 on Athena :8650 (13 libraries,
+  e2e green), arduinobuild 1.0.0 on Athena :8653 (proofs green),
+  flashd 1.0.0 on the Pi :8652 (health/detect/gate proofs green),
+  liverelay :8651 untouched.
 
 ## Honest gaps / simplifications
-- (accumulate per slice)
+- The physical flash is NOT proven: no board was attached to the Pi
+  during this phase (detect returns zero devices). The full chain
+  (package verify → MAC gate → refusal) is proven; the actual
+  firmware write + on-device hash check + boot capture happen on
+  Jon's first at-home flash (checklist below). Nothing was flashed
+  to anything during Phase 6.
+- The app↔flashd and app↔arduinobuild paths are proven by contract
+  tests + live service proofs separately, not by an on-device run
+  of the app (v0.6.0 has not run on the Tab yet).
+- Project view: attached SolidCraft meshes render as a static
+  backdrop; joint-attached mesh animation is a follow-on. The
+  SolidCraft MCP round trip itself is Jon's workflow — the app side
+  (format, parser, adoption) is what's proven.
+- arduinobuild deployment is a committed image, not a Dockerfile
+  build (Athena's link + BuildKit walls; README-DEPLOY.md in
+  arduinobuild/ documents the rebuild path). Compile stderr carries
+  a harmless stale-index-path warning.
+- BenchCore's Fletcher Arduino sketch still can't run in the
+  simulator (BenchSensors is sim-only by design there too — the
+  real-compile service refuses it for hardware; in BenchCore it
+  runs against the fake-sensor library as intended).
+- One pre-existing timing flake seen once (NativeRunnerHostTest
+  touchRead) — passed on every rerun; not a Phase 6 regression.
+- During the Docker Desktop restart (needed to unwedge the daemon
+  after the interrupted commit), a few unrelated Athena containers
+  (maintainerr, immich-ml, nodered, kanka-meilisearch) showed
+  unhealthy/restarting right after; BenchCore, the relay, Jellyfin
+  et al. came back healthy. Worth Jon's glance, not Phase 6 breakage.
 
 ## What Jon confirms at home
-- (accumulate per slice)
+1. Update the Tab to v0.6.0 via the in-app updater.
+2. Open Fletcher (Projects → Fletcher — robot arm): run the body
+   bench (MicroPython) — arm parks, wakes on presence, looks at a
+   near object, glances on gesture; open the eye bench and run it;
+   switch to Project view while the body runs and watch the arm
+   pose track the servos; try Teach → "Meet Fletcher".
+3. Flash flow (needs a board on the Pi's USB + the Pi on the home
+   network): in the Code panel's flash section paste the flashd
+   token once (it's in /config/flashd/token on the Pi — Helios can
+   read it out on request), Check the Pi, Detect boards, and flash
+   the satellite (MAC 08:b6:1f:b9:ec:74) with a harmless sketch
+   first. First real flash closes the last proof gap above.
+4. Optional: attach a SolidCraft STL + joint-metadata JSON to
+   Fletcher (Project view → Attach model…) and confirm the backdrop
+   render + assembly adoption.

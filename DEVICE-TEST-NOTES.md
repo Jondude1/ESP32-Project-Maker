@@ -232,3 +232,28 @@ component explorer, two-language mirror, failure museum; horizon:
 analog frontier) written into SPEC.md Phase 8 + PHASE8-BRIEF.md as a
 CANDIDATE POOL — Jon: "we may park some things." Not a build order;
 items graduate only on his go.
+
+## 2026-12-04 — v0.6.0 DELIVERED (Phase 6, Advanced Build)
+Release live on GitHub (tag v0.6.0, CI green, APK 18.8 MB); update via
+the in-app updater. 204/204 tests. Fletcher (Projects list, flagged
+"Advanced Build · 2 boards") runs its presence-watch on both benches;
+Project view tracks live servo angles; Meet Fletcher is in Teach.
+Services: BenchCore :8650 now serves 13 libraries; arduinobuild :8653
+real-compiles Arduino for flashing (NeoPixel blink proven, 4 binaries);
+flashd on the Pi answers health/detect.
+Jon's at-home checks, in order:
+1. Update to v0.6.0; open Fletcher, run the BODY bench (MicroPython):
+   parks → wakes on presence → looks at a near object → glances on
+   gesture → parks again. Run the EYE bench too. Open Project view
+   while the body runs — the arm pose should track the servos.
+2. Teach → "Meet Fletcher" (12 steps).
+3. First real flash (closes the phase's last proof gap): plug the
+   satellite (MAC 08:b6:1f:b9:ec:74) into the Pi's USB, Code panel →
+   Flash section: paste the flashd token once (stored on the Pi at
+   /config/flashd/token — ask Helios to read it out), Check Pi →
+   Detect → flash something harmless first.
+4. Optional: Project view → Attach model… with a SolidCraft STL +
+   joint-metadata JSON.
+Note: Fletcher's ARDUINO sketch runs in BenchCore (BenchSensors);
+for real hardware the compile service refuses it by design — that's
+expected, the MicroPython path is the one that flashes as-is.
