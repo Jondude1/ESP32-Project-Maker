@@ -1,5 +1,24 @@
 # ESP32 Project Maker — SPEC
 
+## North star (Jon, 2026-12-03)
+
+Jon's own framing of what this app IS: **his full DIY electronics
+teacher and simulation workbench.** While he is learning, it teaches
+(Phase 7's learning engine). As he advances, the teaching recedes and
+it stands as a fully fledged workbench where he tries out different
+ideas and sees how they work in real life BEFORE ever touching a part
+in real life. Two consequences govern all future work:
+1. **The success metric is "the sim told the truth."** Fidelity —
+   electrical, behavioural, timing — outranks feature count. The
+   sim-vs-real logbook (Phase 7) exists to calibrate that trust, and
+   any place the sim knowingly diverges from real hardware is stated,
+   never hidden.
+2. **The teacher must be able to leave.** Curriculum and guidance are
+   scaffolding: the end state is Jon working open-endedly — his own
+   ideas, his own designs — with the bench, instruments, agent and
+   build/flash pipeline as tools, not tutors. Features that only make
+   sense while a teacher watches are built to fade into tools.
+
 Jon's brief (2026-12-03): an Android app that is a simulated ESP32 development
 environment. Every ESP32 device selectable; a workbench with all the wires,
 cables, sensors, connectors, modules and small parts needed to make projects;
@@ -251,6 +270,36 @@ update banner, downloads the APK and opens the Android installer — Jon never
 installs by hand. Every release is signed with the same committed key, or
 Android would refuse the update; bump `versionCode` and `versionName` each time.
 
+## Physical project templates
+
+### In-wall Zigbee switch, ZBMINIL2-style (Jon, 2026-12-03)
+Replicate the SONOFF ZBMINIL2 in the sim: a no-neutral Zigbee in-wall relay
+(L In / L Out / S1 / S2), wall switch on the S1–S2 input, built on the
+**ESP32-C6** in Zigbee mode (Jon's call — joins his ZHA/ConBee house as a
+sleepy end device). The design's defining trick is the one the sim must
+model honestly:
+- **No-neutral power:** with no N wire, the device powers itself by leaking
+  a small current through the load while off. The sim models leakage
+  current vs. the bulb's glow/flicker threshold and minimum load, so the
+  design shows *why* small LED loads ghost or flicker and when a bypass
+  capacitor across the load is the fix.
+- **Latching relay:** the real unit spends power only at the moment of
+  switching (bistable relay), which is how it survives on leakage power.
+  The sim's relay part gets a latching variant with that behaviour.
+- **The C6 is hungrier than Sonoff's purpose-built low-power Zigbee chip** —
+  the template states this plainly: with a neutral available the same build
+  is easy (isolated PSU part); the no-neutral C6 version is the advanced
+  variant, and the sim's power model shows where the wall is instead of
+  pretending it isn't there.
+- New parts this template needs in the bin: AC mains source (L/N), bulb
+  load (with wattage + LED/incandescent behaviour), latching relay,
+  no-neutral leakage PSU, isolated AC-DC PSU (HLK-PM01 class), and mains
+  validation rules (logic nets must never touch mains nets except through
+  the isolated PSU/relay contacts; unpowered-when-off states shown).
+- Physical-build note carried in the template: sim and low-voltage bench
+  twin are the safe places to build this; an in-wall install is listed-
+  hardware territory (see chat discussion 2026-12-03).
+
 ## Phases
 
 - **Phase 1 (built):** app scaffold (Kotlin/Compose, phone+tablet),
@@ -410,6 +459,102 @@ Android would refuse the update; bump `versionCode` and `versionName` each time.
     The full Phase 6 workflow, closed: brainstorm → SolidCraft parts
     → come to life in the app → verify → export & flash via the Pi →
     the real project runs the exact simulated code.
+- **Phase 7 — Learn it, measure it, build it for real (Jon, 2026-12-03):**
+  ordered the same evening Phase 6 landed. Direction (Jon's words, in
+  spirit): give himself the tools and the ability to learn as best he
+  can, so he can start making his own projects. Phase 6 made the app a
+  workshop; Phase 7 makes it a teacher and a bridge to physical builds.
+  Full scope in PHASE7-BRIEF.md. The six Jon approved from Helios's
+  proposal, plus the expansion set he asked for ("more along those
+  lines"):
+  1. **Guided project path** — a ladder of real projects (blink →
+     button → sensor → motor → I2C bus → two boards talking → a
+     mini-Fletcher), each teaching one new concept on the last.
+  2. **Try-first mode** — teach mode with roles reversed: Jon places
+     the wire / writes the line, the app checks against the goal and
+     hints only when stuck. Demonstrated, not watched.
+  3. **Live REPL + error tutor** — the deferred Phase 2 REPL lands;
+     runtime/compile failures get a plain-language explanation of
+     THIS error on THIS bench, then Jon fixes it.
+  4. **Virtual instruments** — probe-any-pin multimeter, PWM/logic
+     view with I2C decode, so invisible behaviour becomes visible.
+  5. **The build packet** — one tap on a verified project: parts/buy
+     list, step-by-step physical wiring checklist generated from the
+     actual bench, and the code — the app walks the real build the
+     way teach mode walks the virtual one.
+  6. **Project view completion** — the recorded Phase 6 follow-ons:
+     attached SolidCraft meshes swing with their joints, the eye
+     board's camera view (what Fletcher sees), and concurrent
+     multi-board runs where linked boards actually exchange messages.
+  Expansion set (same lines, Jon-approved 2026-12-03):
+  7. **Fault-finding drills** — the app injects a fault (swapped
+     SDA/SCL, wrong resistor, unfed rail) into a working bench; Jon
+     diagnoses with the instruments; the agent hints and scores.
+  8. **Explain-anything** — tap any part, wire, or code line: what it
+     is, why it's here, what breaks if it's removed — in context.
+  9. **Annotated agent changes** — every agent edit to code/wiring
+     gets a friendly "what I changed and why" review view.
+  10. **Circuit pattern library** — stampable known-good sub-circuits
+      (pull-up, divider, servo power, debounce…), each with a
+      mini-lesson; Jon's own working sub-circuits save as patterns.
+  11. **Parts-you-own inventory** — the app knows Jon's real shelf
+      (Fletcher inventory is the seed); build packets subtract what
+      he owns; the buy list is only what's missing.
+  12. **Power budget view** — per-rail draw estimates, total current,
+      battery runtime for portable builds; planning before buying.
+  13. **Step-through debugging** — pause/step a run, watch variables
+      and pin states line by line, in both runtimes where feasible.
+  14. **Sim-vs-real logbook** — after a physical build, real
+      measurements and photos live beside the sim predictions in the
+      project journal; differences are learning material, not errors.
+  15. **Skill map** — concepts Jon has DEMONSTRATED in try-first mode
+      (not watched the agent do) tracked as a visible skill tree.
+  16. **Schematic export** — a clean wiring diagram generated from the
+      bench for the build packet and project documentation.
+  Sequencing (Helios's recommendation, recorded): learning engine
+  first (1, 2, 3, 8, 9), instruments with it (4, 12, 13), the
+  real-build bridge next (5, 11, 14, 16), drills + skill map once
+  try-first exists (7, 15), pattern library alongside (10), project
+  view completion last (6) — delight after capability. Antigravity
+  presentation pass over the new surfaces closes the phase, per the
+  standing division of labor. Build starts only after v0.6.0 delivery,
+  on Jon's "go".
+- **Phase 8 — CANDIDATE POOL (Jon, 2026-12-03):** written down in full
+  at Jon's order the night Phase 7 was scoped, with his explicit note
+  that **some items may be parked** — this phase is a pool to draw
+  from, not a committed build order. Nothing here starts without
+  Jon's go, item by item or as a set; parking an item is a normal
+  outcome, not a failure. Full detail in PHASE8-BRIEF.md. The pool:
+  *Truth:* (1) hardware-in-the-loop calibration — after a Pi flash,
+  the same test sequence runs on the real board over Serial and diffs
+  against the sim run automatically; (2) fidelity badges per part
+  (register-faithful / behavioural / approximate); (3) real-world
+  messiness dial — contact bounce, ADC jitter, rail sag under load,
+  servo twitch — so designs learn robustness, not just correctness.
+  *Teaching that sticks:* (4) teach-back checks — Jon explains a
+  concept in his own words, the agent listens for real understanding;
+  (5) mistakes memory — drills built from Jon's own recurring errors;
+  (6) spaced resurfacing of demonstrated concepts before they fade;
+  (7) predict-first runs — state an expectation, then run and compare.
+  *Independence:* (8) open design briefs — no steps, graded by
+  behaviour against constraints (parts owned, messiness level);
+  (9) behaviour tests for Jon's own designs — plain-language
+  assertions the bench checks on demand ("prove it" button);
+  (10) project pipeline shelf — idea → in sim → verified → built,
+  Fletcher + Mosaico first; (11) "you can build this today" shelf —
+  briefs filtered by skill map × real inventory.
+  *Workbench depth:* (12) pin X-ray — every pin's function + live
+  state on tap; (13) sizing wizards that show their math (LED
+  resistor, divider, pull-up) and place the result; (14) time-travel
+  debugging — recorded runs, scrub pin/code history to the moment of
+  failure; (15) A/B benches — duplicate, change one variable, compare
+  behaviour side by side; (16) component explorer — one-part sandbox,
+  full-range drive, response curve vs datasheet; (17) two-language
+  mirror — the same project in MicroPython and Arduino, aligned by
+  function; (18) failure museum — Jon's drill faults + sim-vs-real
+  mismatches collected with diagnoses and fixes.
+  *Horizon:* (19) the analog frontier — transistors, MOSFETs, op-amps
+  as simulated parts with lessons; named as bigger than a phase.
 - **Parked (post-Phase-4, not a commitment):** a format for user-contributed
   custom parts and boards. Board variant attributes (e.g. PSRAM/flash size on
   the ESP32-S3 boards) as per-project overrides are a low-priority note.
