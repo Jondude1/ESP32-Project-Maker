@@ -432,3 +432,24 @@ private fun shareBenchPack(context: Context, projectName: String, packJson: Stri
         "Export failed: ${e.message ?: e}"
     }
 }
+
+/** Writes a flash package request JSON to cacheDir/packs and opens the share sheet; returns an error message or null. */
+internal fun shareFlashPackage(context: Context, projectName: String, packageJson: String): String? {
+    return try {
+        val dir = File(context.cacheDir, "packs").apply { mkdirs() }
+        val safeName = projectName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "flash-package" }
+        val file = File(dir, "$safeName.flashpackage.json")
+        file.writeText(packageJson, Charsets.UTF_8)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "$projectName — ESP32 flash package")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send, "Share flash package"))
+        null
+    } catch (e: Throwable) {
+        "Export failed: ${e.message ?: e}"
+    }
+}

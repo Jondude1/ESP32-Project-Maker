@@ -18,7 +18,10 @@ import com.jondude.esp32projectmaker.benchcore.DigitalWriteEvent
 import com.jondude.esp32projectmaker.benchcore.ErrorResponse
 import com.jondude.esp32projectmaker.benchcore.I2cReadRequest
 import com.jondude.esp32projectmaker.benchcore.I2cWriteEvent
+import com.jondude.esp32projectmaker.benchcore.MicReadRequest
 import com.jondude.esp32projectmaker.benchcore.NeoPixelEvent
+import com.jondude.esp32projectmaker.benchcore.PresenceReadRequest
+import com.jondude.esp32projectmaker.benchcore.ServoPulseEvent
 import com.jondude.esp32projectmaker.benchcore.PinModeEvent
 import com.jondude.esp32projectmaker.benchcore.ProcessErrorMessage
 import com.jondude.esp32projectmaker.benchcore.ProtocolErrorMessage
@@ -122,7 +125,11 @@ class BenchCoreTest {
             DigitalReadRequest(id = 10, gpio = 4),
             AnalogReadRequest(id = 11, gpio = 34),
             I2cReadRequest(id = 12, addr = 60, n = 2),
-            DhtReadRequest(id = 13, gpio = 33)
+            DhtReadRequest(id = 13, gpio = 33),
+            ServoPulseEvent(gpio = 13, pulseUs = 1500),
+            PresenceReadRequest(id = 14, tx = 17, rx = 18),
+            MicReadRequest(id = 15, gpio = 16),
+            ValueResponse.ofPresence(16, true, 120.0)
         )
         for (msg in all) {
             val encoded = BenchCodec.encode(msg)
@@ -527,5 +534,64 @@ class BenchCoreTest {
             assertTrue("Mosaico Arduino demo missing pin $pin", ArduinoDemos.MOSAICO.contains(pin))
         }
         assertNotNull(BenchCodec.decodeHealth("""{"ok":true,"service":"benchcore","version":"0.1.0","compiler":"g++ 12.2.0"}""").getOrNull())
+    }
+
+    // ------------------------------------------------------------------ Phase 6 A1: servoPulse / presenceRead / micRead
+
+    @Test fun `servoPulse, presenceRead and micRead parse and route through the bus`() {
+        val ev = BenchCodec.decode("""{"type":"servoPulse","gpio":13,"pulseUs":1500}""").getOrThrow()
+        assertEquals(ServoPulseEvent(13, 1500), ev)
+        assertEquals(PresenceReadRequest(7, 17, 18), BenchCodec.decode("""{"type":"presenceRead","id":7,"tx":17,"rx":18}""").getOrThrow())
+        assertEquals(MicReadRequest(8, 16), BenchCodec.decode("""{"type":"micRead","id":8,"gpio":16}""").getOrThrow())
+
+        val shape = BenchCodec.decode(BenchCodec.encode(ValueResponse.ofPresence(9, true, 120.0))).getOrThrow() as ValueResponse
+        val obj = shape.value as JsonObject
+        assertEquals(setOf("present", "distanceCm"), obj.keys)
+        assertEquals(1, obj["present"]!!.jsonPrimitive.int)
+        assertEquals(120.0, obj["distanceCm"]!!.jsonPrimitive.double, 0.001)
+
+        fun wire(id: String, a: PinRef, b: PinRef) = Wire(id, a, b, "#FDD835")
+        val project = Project(
+            id = "t", name = "t", boardId = "esp32s3-devkitc-1",
+            parts = listOf(
+                PlacedPart("ld1", "ld2410c", 0f, 0f), PlacedPart("mic1", "inmp441", 0f, 0f),
+                PlacedPart("srv1", "servo-mg90s", 0f, 0f)
+            ),
+            wires = listOf(
+                wire("a", PinRef("ld1", "TX"), PinRef(BOARD_INSTANCE, "GPIO18")),
+                wire("b", PinRef("ld1", "RX"), PinRef(BOARD_INSTANCE, "GPIO17")),
+                wire("c", PinRef("mic1", "SD"), PinRef(BOARD_INSTANCE, "GPIO16")),
+                wire("d", PinRef("srv1", "SIG"), PinRef(BOARD_INSTANCE, "GPIO13"))
+            )
+        )
+        val bus = HardwareBus(project)
+        bus.updateEnvironment { it.copy(presence = true, distanceCm = 150.0, soundLevelPct = 64) }
+        BenchBridge.bus = bus
+        val transport = FakeTransport()
+        try {
+            val client = BenchCoreClient(transport, {}, {})
+            client.start(DEFAULT_BENCHCORE_URL, ArduinoDemos.DEMO, ArduinoDemos.DEMO_LIBRARIES)
+            transport.open()
+            transport.receive(StartedMessage(600))
+
+            transport.receive(ServoPulseEvent(gpio = 13, pulseUs = 2500))
+            assertEquals(180.0, bus.servoAngleDeg("srv1")!!, 0.001)
+
+            transport.receive(PresenceReadRequest(id = 20, tx = 17, rx = 18))
+            val pr = transport.sentMessages().last() as ValueResponse
+            assertEquals(20, pr.id)
+            assertEquals(1, (pr.value as JsonObject)["present"]!!.jsonPrimitive.int)
+            assertEquals(150.0, (pr.value as JsonObject)["distanceCm"]!!.jsonPrimitive.double, 0.001)
+            transport.receive(PresenceReadRequest(id = 21, tx = 4, rx = 5))
+            assertTrue(transport.sentMessages().last() is ErrorResponse)
+
+            transport.receive(MicReadRequest(id = 22, gpio = 16))
+            assertEquals(64, (transport.sentMessages().last() as ValueResponse).value.jsonPrimitive.int)
+            transport.receive(MicReadRequest(id = 23, gpio = 4))
+            val err = transport.sentMessages().last() as ErrorResponse
+            assertEquals(23, err.id)
+        } finally {
+            BenchBridge.bus = null
+        }
     }
 }

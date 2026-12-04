@@ -37,8 +37,8 @@ class ProjectStore(dir: File) {
     }
 }
 
-/** Projects created on a fresh install (no saved file): Mosaico first, then the old demo bench. The first one opens. */
-fun firstBootProjects(): List<Project> = listOf(MosaicoProject.create(), DemoProject.create())
+/** Projects created on a fresh install (no saved file): Mosaico first, then the old demo bench, then Fletcher. The first one opens. */
+fun firstBootProjects(): List<Project> = listOf(MosaicoProject.create(), DemoProject.create(), FletcherProject.create())
 
 /** Generation of the shipped bench layouts: 3 = real-millimetre scale (v0.2.1). */
 const val SHIPPED_LAYOUT_VERSION = 3

@@ -28,10 +28,12 @@ private fun rail(side: PinSide, index: Int, kind: String): BoardPinDef {
     val id = "$kind@${side.name.first()}$index"
     return when (kind) {
         "3V3" -> BoardPinDef(id, "3V3", null, side, index, PinRole.POWER_OUT, volts = 3.3, maxVolts = 3.6)
-        "5V" -> BoardPinDef(id, "5V", null, side, index, PinRole.POWER_IN, volts = 5.0, maxVolts = 12.0, minVolts = 4.5,
-            note = "5 V input (USB or regulated supply). Feeds the board's 3.3 V regulator.")
-        "VIN" -> BoardPinDef(id, "VIN", null, side, index, PinRole.POWER_IN, volts = 5.0, maxVolts = 12.0, minVolts = 4.5,
-            note = "VIN: 5–12 V in, feeds the onboard 3.3 V regulator.")
+        "5V" -> BoardPinDef(id, "5V", null, side, index, PinRole.POWER_OUT, volts = 5.0, maxVolts = 12.0, minVolts = 4.5,
+            note = "On the real board this pin is the 5 V rail: it can power the board, and when the board is on USB it " +
+                "supplies 5 V. The sim models the board as powered (like its 3.3 V rail), so the pin supplies 5 V here.")
+        "VIN" -> BoardPinDef(id, "VIN", null, side, index, PinRole.POWER_OUT, volts = 5.0, maxVolts = 12.0, minVolts = 4.5,
+            note = "On the real board this pin is the 5 V rail: it can power the board, and when the board is on USB it " +
+                "supplies 5 V. The sim models the board as powered (like its 3.3 V rail), so the pin supplies 5 V here.")
         "GND" -> BoardPinDef(id, "GND", null, side, index, PinRole.GROUND, volts = 0.0, maxVolts = 30.0)
         "EN" -> BoardPinDef(id, "EN", null, side, index, PinRole.INPUT, volts = 3.3, maxVolts = 3.6,
             note = "Chip enable / reset. Pulled up on the board; leave unconnected in normal use.")

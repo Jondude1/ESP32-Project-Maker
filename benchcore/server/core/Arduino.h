@@ -80,6 +80,9 @@ void digitalWrite(uint8_t pin, uint8_t val);
 int digitalRead(uint8_t pin);
 int analogRead(uint8_t pin);
 void analogWrite(uint8_t pin, int value);
+// Precise servo channel of the sim: emits {"type":"servoPulse","gpio":N,"pulseUs":M}. The Servo library uses this
+// instead of analogWrite, whose 0..255 duty at a fixed 1 kHz cannot express 500-2500 us servo pulses.
+void benchServoPulse(uint8_t pin, int pulseUs);
 void delay(unsigned long ms);
 void delayMicroseconds(unsigned int us);
 unsigned long millis();

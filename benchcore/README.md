@@ -26,6 +26,11 @@ From `server/libraries.json` (queried live at `GET /libraries`):
 | `Adafruit ST7735 and ST7789 Library` | library | `Adafruit_ST7735.h` | ST7735 160×128 landscape TFT over hardware SPI (`CASET`/`RASET`/`RAMWR`, DC via `digitalWrite`). Depends on `Adafruit GFX Library`. ST7789 is **not** included. |
 | `DHT sensor library` | library | `DHT.h` | DHT11/DHT12/DHT21/DHT22 temperature & humidity via synchronous `dhtRead` device call. |
 | `Adafruit NeoPixel` | library | `Adafruit_NeoPixel.h` | WS2812 strips up to 1024 LEDs; `show()` sends brightness-scaled `[R, G, B]` array via `neoPixel` event. |
+| `Adafruit PCA9685` | library | `Adafruit_PWMServoDriver.h` | PCA9685 over real I2C register traffic; `setPWMFreq`, `setPWM`, `setPin`, `getPWM`, `writeMicroseconds`. |
+| `Servo` | library | `Servo.h` | ESP32Servo-style subset; pulses via `servoPulse` event. |
+| `VL53L5CX` | library | `vl53l5cx.h` | Register-lite 8x8 ToF sim (not the ST ULD protocol). |
+| `APDS9960` | library | `apds9960.h` | Register-lite gesture/proximity sim. |
+| `BenchSensors` | library | `BenchSensors.h` | Sim helpers `ld2410Presence`, `inmp441Level` (via `presenceRead` / `micRead`). |
 
 Unsupported or undeclared `#include`s fail loudly at pre-scan (`compile_error`, `stage: "libraries"`) naming the library and listing what is supported. Nothing is silently stubbed.
 

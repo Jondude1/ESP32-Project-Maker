@@ -269,6 +269,26 @@ void analogWrite(uint8_t pin, int value) {
   value = value < 0 ? 0 : (value > 255 ? 255 : value);
   bc::event("{\"type\":\"analogWrite\",\"gpio\":" + std::to_string(pin) + ",\"duty\":" + std::to_string(value) + "}");
 }
+void benchServoPulse(uint8_t pin, int pulseUs) {
+  bc::event("{\"type\":\"servoPulse\",\"gpio\":" + std::to_string(pin) + ",\"pulseUs\":" + std::to_string(pulseUs) + "}");
+}
+bool benchPresenceRead(int tx, int rx, float &distanceCm) {
+  distanceCm = -1;
+  long id; bc::Reply r;
+  if (!bc::request("\"type\":\"presenceRead\",\"tx\":" + std::to_string(tx) + ",\"rx\":" + std::to_string(rx), id, r)) return false;
+  const bc::J *p = r.value.get("present"), *d = r.value.get("distanceCm");
+  if (!p || !d) return false;
+  distanceCm = (float)d->n;
+  bool present = p->t == bc::J::Bool ? p->b : p->n != 0;
+  return present;
+}
+int benchMicLevel(int gpio) {
+  long id; bc::Reply r;
+  if (!bc::request("\"type\":\"micRead\",\"gpio\":" + std::to_string(gpio), id, r)) return -1;
+  if (r.value.t != bc::J::Num) return -1;
+  int v = (int)r.value.n;
+  return v < 0 ? 0 : (v > 100 ? 100 : v);
+}
 int digitalRead(uint8_t pin) {
   long id; bc::Reply r;
   if (!bc::request("\"type\":\"digitalRead\",\"gpio\":" + std::to_string(pin), id, r)) return LOW;

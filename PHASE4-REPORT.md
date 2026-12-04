@@ -242,7 +242,74 @@ Status: IN PROGRESS. Written incrementally as checkpoints land.
     - Post-Brief-C `:app:testDebugUnitTest --rerun-tasks :app:assembleDebug`: **132/132 green** (124 prior + 8 new `LiveSessionTest` tests: `hello` on open, `place_part`/`read_bench`/`undo` round-trip + `"Helios (live): "` prefix, `ping` without transcript noise, RunLock refusal, bad token via close code `4401` and HTTP `401` with zero retries, unexpected drop single-retry then `ERROR`, `stop()` to `OFF` ignoring stale callbacks, `LiveSessionSettings` persistence/redaction/URL normalization; 0 failed, 0 errors, 0 skipped), `:app:assembleDebug` **BUILD SUCCESSFUL**.
     - Relay smoke test (`python3 liverelay/tests/smoke.py`): **10/10 PASS**.
   - **Honest note:** LiveRelay is deployed and verified on Athena and the real app client/CLI pipe has been verified via JVM unit tests and a local harness run; the live Athena harness+CLI transcript is ready for the coordinator, and the on-device Live Helios session (Android Tab UI + direct Tailscale socket to Athena `8651`) remains Jon's to confirm after v0.4.0 installs.
-- (pending) 6. v0.4.0 delivery: clean test rerun, commit/push/tag, CI release, remote-tree verify
+- (done) 6. v0.4.0 delivery: clean test rerun, commit/push/tag, CI release, remote-tree verify
+  - Coordinator forced clean rerun: `./gradlew :app:testDebugUnitTest
+    --rerun-tasks :app:assembleDebug` — BUILD SUCCESSFUL; test XMLs sum
+    to exactly 132 tests, 0 failures, 0 errors, 0 skipped (88 v0.3.0
+    baseline + 44 Phase 4 tests across AgentTools/BenchPack/AgentLoop/
+    Teach/LiveSession suites; full log at
+    ~/workspace/p4-evidence/final-test-run.log).
+  - APK badging (local build): com.jondude.esp32projectmaker,
+    versionCode 5, versionName 0.4.0.
+  - Commit: local clone 46a39c1 on top of origin/main 6a70fe76 (the
+    first push attempt failed at get-parent because the v0.3.0 local
+    commit af0ef4c was never itself a remote object — fixed by a soft
+    reset onto origin/main, the Phase 3 clone-reset pattern). Pushed
+    via gh_push_tree.py -> remote commit
+    6a142c258ebf26f7c2091bfbbf60e83b8513dea3 on main (39 files).
+  - Tag: v0.4.0 -> 6a142c25 (GitHub refs API, 201).
+  - CI: Actions run 47217889780 (Release, tag v0.4.0) completed/success.
+  - Release: https://github.com/Jondude1/ESP32-Project-Maker/releases/tag/v0.4.0
+    — asset ESP32ProjectMaker-v0.4.0.apk (18,513,549 bytes, uploaded);
+    releases/latest returns v0.4.0, so the in-app updater will offer it.
+  - Remote-tree comparison: remote recursive tree of 6a142c25 vs local
+    HEAD tree — 361/361 blobs identical, 0 missing, 0 extra, 0 diff.
+  - Note: the pushed copy of this report carries checkpoint 6 as it
+    stood pre-delivery; this workspace copy is the filled-in one (same
+    pattern as the PHASE2/PHASE3 reports).
+  - Builder lanes: Briefs A, B, B2, B3 and C all ran on Google
+    Antigravity (Claude Code sat at its session limit for most of the
+    phase — the standing Phase 3 handoff pattern). Every verification
+    in this report's coordinator sections is my own work, not builder
+    claims.
+
+## How Jon uses the new pieces (for the delivery message)
+- Guide dock: Guide tab -> paste the Atlas hub token once (the same
+  one as the Atlas app's Settings -> "Hub token") -> Connect. The app
+  fetches the Hermes key from the hub itself; no other setup. Then
+  talk: "add a DHT22 and wire it up", "why isn't my LED lighting?".
+  Answers take a while (Hermes ~15-95 s per round; a multi-step build
+  can take minutes) — the transcript narrates each step as it lands.
+- Teach mode: Guide tab -> Teach -> "Sense the room" (offers a fresh
+  DevKitC project if the open board isn't the DevKitC).
+- Bench packs: Projects panel -> Export bench pack (share sheet) /
+  Import bench pack (file picker).
+- Live Helios session: Guide tab -> Live session; relay address is
+  prefilled (ws://100.67.98.121:8651); the relay token lives in the
+  .env inside C:\Users\jon\mediastack\liverelay on Athena (paste once,
+  or ask Helios). Helios drives it from the VM with
+  tools/live_session.py (token via LIVE_RELAY_TOKEN env): commands
+  ping / read / parts / do <tool> '<json>' / run / stop / console /
+  checks / undo — documented in liverelay/PROTOCOL.md.
 
 ## Honest gaps
 - On-device verification of the Live Helios session (Guide tab Live session UI + direct Tailscale WebSocket from Jon's Android device to Athena port `8651`) has not been run on a physical device from this VM and remains for Jon to confirm once v0.4.0 is installed.
+- v0.4.0 as a whole has never run on Jon's Tab: the Guide dock UI,
+  teach panel, live-session toggle, and bench-pack share/picker flows
+  need his on-device confirmation. Everything beneath them is
+  host-tested, and both network pipes (Hermes agent loop, live-session
+  relay) are proven end-to-end from this VM through the real app code.
+- The Hermes brain is slow and can still wander: despite the
+  probe-hardened prompt shapes it detours occasionally — the guard
+  retries once, then tells Jon plainly rather than showing the
+  gateway's internal tool text. Its summary prose can be slightly
+  off-context (the e2e summary twice suggested "uploading to your
+  ESP32 board"); the bench actions themselves were exact.
+- Agent undo is one snapshot stack (cap 50) shared by the in-app agent
+  and live-session actions — deliberate: same bench, same undo.
+- Teach mode ships exactly one lesson ("Sense the room"), as briefed;
+  teach state survives tab switches but not app restarts.
+- The relay serves ONE app slot at a time and is token-gated +
+  tailnet-only, matching the house's other services.
+- Bench packs carry the project JSON (the SPEC's fuller pack with a
+  wiring PNG + parts list remains a later iteration, as in Phase 1).

@@ -1,4 +1,4 @@
-# BenchCore Protocol (v0.1.0)
+# BenchCore Protocol (v0.1.1)
 
 This document defines the HTTP and WebSocket contract implemented by `server/benchcore_server.py` and the BenchCore Arduino core (`server/core/`). The Android app (Phase 3 Run B) and test clients implement against this contract.
 
@@ -18,7 +18,7 @@ Returns `200 OK`:
 {
   "ok": true,
   "service": "benchcore",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "compiler": "g++ (Debian ...) ..."
 }
 ```
@@ -152,6 +152,14 @@ Relayed by the server from the sketch process to the client. No reply is expecte
 - `gpio` (int): Strip data GPIO pin.
 - `colors` (array of `[r, g, b]` int triples, `0..255`, max **1024 LEDs**): Always in **R, G, B** order with `setBrightness()` already applied by `Adafruit_NeoPixel::show()`.
 
+
+### `servoPulse`
+```json
+{"type": "servoPulse", "gpio": 13, "pulseUs": 1500}
+```
+- `gpio` (int): servo signal GPIO pin.
+- `pulseUs` (int): servo pulse width in microseconds (typically 500..2500). Emitted by the `Servo` library's `write()` / `writeMicroseconds()` (angle mapped over `[minUs, maxUs]`, default 500/2500). This is the sim's precise servo channel; `analogWrite` (0..255 duty at a fixed 1 kHz) cannot express servo pulse widths.
+
 ---
 
 ## 5. Sketch ↔ Client Synchronous Requests
@@ -166,6 +174,8 @@ For hardware reads, the sketch emits a request with a monotonically increasing i
 | `analogRead` | `id` (int), `gpio` (int) | int `0..4095` (clamped by core) | Returns `0` |
 | `i2cRead` | `id` (int), `addr` (int), `n` (int) | array of byte ints (`0..255`, up to `min(n, 256)`) | `Wire.requestFrom()` returns `0` |
 | `dhtRead` | `id` (int), `gpio` (int) | `{"temp": <float °C>, "hum": <float %>}` | `readTemperature()` / `readHumidity()` return `NaN` |
+| `presenceRead` | `id` (int), `tx` (int), `rx` (int) | `{"present": 0 \| 1, "distanceCm": <float>}` | `ld2410Presence()` returns `false`, distance `-1` |
+| `micRead` | `id` (int), `gpio` (int) | int `0..100` (clamped by core) | `inmp441Level()` returns `-1` |
 
 Examples:
 ```json
@@ -173,6 +183,8 @@ Examples:
 {"type": "analogRead", "id": 2, "gpio": 34}
 {"type": "i2cRead", "id": 3, "addr": 60, "n": 2}
 {"type": "dhtRead", "id": 4, "gpio": 33}
+{"type": "presenceRead", "id": 5, "tx": 17, "rx": 18}
+{"type": "micRead", "id": 6, "gpio": 16}
 ```
 
 ### Responses (Client → Sketch)
@@ -181,6 +193,8 @@ Success:
 ```json
 {"type": "value", "id": 1, "value": 1}
 {"type": "value", "id": 4, "value": {"temp": 26.5, "hum": 41.0}}
+{"type": "value", "id": 5, "value": {"present": 1, "distanceCm": 132.0}}
+{"type": "value", "id": 6, "value": 42}
 ```
 
 Error (simulates sensor/bus failure or unattached device):
@@ -223,7 +237,7 @@ Appends `data` to the sketch's `Serial` receive buffer (`Serial.available()`, `r
 - **Core (`Arduino.h`, `HardwareSerial.h`, `Wire.h`, `SPI.h`):**
   - Constants/macros: `HIGH`, `LOW`, `INPUT`, `OUTPUT`, `INPUT_PULLUP`, `INPUT_PULLDOWN`, `LED_BUILTIN` (`2`), `LSBFIRST`, `MSBFIRST`, `DEC`/`HEX`/`OCT`/`BIN`, `PI`/`HALF_PI`/`TWO_PI`/`DEG_TO_RAD`/`RAD_TO_DEG`, `PROGMEM`/`F()`/`PSTR()`/`pgm_read_byte`/`pgm_read_word`, bit helpers (`_BV`, `bitRead`, `bitSet`, `bitClear`, `bitWrite`, `lowByte`, `highByte`), `sq`, `radians`, `degrees`, `interrupts`/`noInterrupts` (no-ops).
   - Types & math: `byte`, `boolean`, `word`, `min`, `max`, `constrain`, `map`, `random`, `randomSeed`.
-  - Timing & I/O: `pinMode`, `digitalWrite`, `digitalRead`, `analogRead`, `analogWrite`, `delay`, `delayMicroseconds`, `millis`, `micros`, `yield`.
+  - Timing & I/O: `pinMode`, `digitalWrite`, `digitalRead`, `analogRead`, `analogWrite`, `benchServoPulse` (sim servo channel), `delay`, `delayMicroseconds`, `millis`, `micros`, `yield`.
   - `String`: constructors (char/int/uint/long/ulong/float/double/const char*), `length`, `c_str`, `charAt`, `[]`, `substring`, `indexOf`, `lastIndexOf`, `concat`/`+`/`+=`, `toInt`, `toFloat`, `toDouble`, `equals`, `equalsIgnoreCase`, `startsWith`, `endsWith`, `isEmpty`, `toUpperCase`, `toLowerCase`, `trim`, `replace`, `remove`, `reserve`, comparisons.
   - `Serial`: `begin`, `end`, `write`, `print`/`println` (string/int/uint/long/ulong/float/double/char + bases/digits), `printf`, `flush`, `available`, `read`, `peek`, `setTimeout`, `readString`, `readStringUntil`, `parseInt`, `readBytes`.
   - `Wire`: `begin` (0 or 3 args), `setClock`, `beginTransmission`, `write`, `endTransmission` (max 32 B tx), `requestFrom` (max 256 B rx), `available`, `read`, `peek`.
@@ -234,3 +248,8 @@ Appends `data` to the sketch's `Serial` receive buffer (`Serial.available()`, `r
   - `Adafruit ST7735 and ST7789 Library` (`Adafruit_ST7735.h`, depends on GFX; ST7735 only)
   - `DHT sensor library` (`DHT.h`)
   - `Adafruit NeoPixel` (`Adafruit_NeoPixel.h`)
+  - `Adafruit PCA9685` (`Adafruit_PWMServoDriver.h`): real PCA9685 register traffic (MODE1/PRESCALE/LEDn) over `Wire`; `begin`, `setPWMFreq`, `setPWM`, `setPin`, `getPWM`, `writeMicroseconds`.
+  - `Servo` (`Servo.h`, ESP32Servo-style subset): `attach`, `detach`, `attached`, `write`, `writeMicroseconds`, `read`, `readMicroseconds`; emits `servoPulse`.
+  - `VL53L5CX` (`vl53l5cx.h`): register-lite sim (ID reg `0x00`=`0xF0`, 64 zones at reg `0x10`), not the ST ULD protocol.
+  - `APDS9960` (`apds9960.h`): register-lite sim (ID `0x92`=`0xAB`, gesture reg `0xAF`, proximity reg `0x9C`).
+  - `BenchSensors` (`BenchSensors.h`): sim helpers `ld2410Presence` (`presenceRead`) and `inmp441Level` (`micRead`) for UART/I2S parts not modelled wire-by-wire.

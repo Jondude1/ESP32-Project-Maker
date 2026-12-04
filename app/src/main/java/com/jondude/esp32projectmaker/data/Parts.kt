@@ -582,6 +582,95 @@ private val touchDisplay = part(
     )
 )
 
+// ---------------------------------------------------------------- Phase 6 parts
+private val pca9685 = part(
+    "pca9685", "PCA9685 16-ch PWM driver (I2C)", "Modules",
+    "16-channel 12-bit PWM driver over I2C (address 0x40). Servos plug into the channels; V+ is the servo power rail and must come from a real supply, never the board. The V+ out pin passes that rail on to the servo headers.",
+    currentMa = 15.0, i2cAddress = 0x40, w = 62f, h = 25f,
+    pins = pins(
+        vcc(), gnd(),
+        pin("SDA", "SDA", PinRole.IO, PinSide.TOP),
+        pin("SCL", "SCL", PinRole.INPUT, PinSide.TOP),
+        pin("VPLUS", "V+", PinRole.POWER_IN, PinSide.LEFT, volts = 5.0, maxVolts = 6.0, minVolts = 4.5),
+        pin("VPWR", "V+ out", PinRole.POWER_OUT, PinSide.LEFT, volts = 5.0, maxVolts = 6.0),
+        *Array(8) { i -> pin("CH$i", "CH$i", PinRole.OUTPUT, PinSide.BOTTOM, volts = 5.0, maxVolts = 6.0) },
+        *Array(8) { i -> pin("CH${i + 8}", "CH${i + 8}", PinRole.OUTPUT, PinSide.RIGHT, volts = 5.0, maxVolts = 6.0) }
+    )
+)
+private fun servoPins() = pins(
+    pin("VCC", "VCC (red)", PinRole.POWER_IN, PinSide.TOP, volts = 5.0, maxVolts = 6.0, minVolts = 4.8),
+    pin("GND", "GND (brown)", PinRole.GROUND, PinSide.TOP, volts = 0.0, maxVolts = 30.0),
+    pin("SIG", "SIG (orange)", PinRole.INPUT, PinSide.BOTTOM, volts = 5.0, maxVolts = 6.0)
+)
+private val servoMg996r = part(
+    "servo-mg996r", "Servo MG996R (metal gear)", "Actuators",
+    "Standard metal-gear servo, 4.8–6 V. Stalls at ~2.5 A — power it from a real supply (PCA9685 V+ rail or a bench PSU), never the board.",
+    currentMa = 900.0, servoOrMotor = true, w = 55f, h = 20f, pins = servoPins()
+)
+private val servoMg90s = part(
+    "servo-mg90s", "Servo MG90S (metal gear micro)", "Actuators",
+    "Metal-gear micro servo, 4.8–6 V, 250 mA+ and far more under load. Power it from a real supply, not the board.",
+    currentMa = 250.0, servoOrMotor = true, w = 33f, h = 12f, pins = servoPins()
+)
+private val vl53l5cx = part(
+    "vl53l5cx", "VL53L5CX ToF depth 8×8 (I2C)", "Sensors",
+    "Multi-zone time-of-flight sensor: an 8×8 grid of distances over I2C (address 0x29). The sim models a register-lite subset driven by the shared World distance.",
+    currentMa = 100.0, i2cAddress = 0x29, w = 25f, h = 15f,
+    pins = pins(
+        vcc(), gnd(),
+        pin("SDA", "SDA", PinRole.IO, PinSide.BOTTOM),
+        pin("SCL", "SCL", PinRole.INPUT, PinSide.BOTTOM),
+        pin("INT", "INT", PinRole.OUTPUT, PinSide.BOTTOM)
+    )
+)
+private val apds9960 = part(
+    "apds9960", "APDS-9960 gesture + proximity (I2C)", "Sensors",
+    "Gesture, proximity and colour sensor over I2C (address 0x39). The sim models gesture and proximity only.",
+    currentMa = 15.0, i2cAddress = 0x39, w = 20f, h = 15f,
+    pins = pins(
+        vcc(), gnd(),
+        pin("SDA", "SDA", PinRole.IO, PinSide.BOTTOM),
+        pin("SCL", "SCL", PinRole.INPUT, PinSide.BOTTOM),
+        pin("INT", "INT", PinRole.OUTPUT, PinSide.BOTTOM)
+    )
+)
+private val ld2410c = part(
+    "ld2410c", "LD2410C mmWave presence (UART)", "Sensors",
+    "24 GHz mmWave presence radar over UART; OUT goes high while someone is present. The World distance is shared with the HC-SR04 and is in cm.",
+    currentMa = 80.0, w = 35f, h = 7f,
+    pins = pins(
+        pin("VCC", "VCC", PinRole.POWER_IN, PinSide.TOP, volts = 5.0, maxVolts = 6.0, minVolts = 4.5),
+        gnd(),
+        pin("TX", "TX", PinRole.OUTPUT, PinSide.BOTTOM),
+        pin("RX", "RX", PinRole.INPUT, PinSide.BOTTOM),
+        pin("OUT", "OUT (presence)", PinRole.OUTPUT, PinSide.BOTTOM)
+    )
+)
+private val inmp441 = part(
+    "inmp441", "INMP441 mic (I2S)", "Sensors",
+    "I2S MEMS microphone. The sim models sound level only, not audio samples.",
+    currentMa = 2.0, w = 15f, h = 12f,
+    pins = pins(
+        pin("VDD", "VDD", PinRole.POWER_IN, PinSide.TOP, volts = 3.3, maxVolts = 3.6, minVolts = 1.8),
+        gnd(),
+        pin("SCK", "BCK", PinRole.INPUT, PinSide.BOTTOM),
+        pin("WS", "WS", PinRole.INPUT, PinSide.BOTTOM),
+        pin("SD", "SD", PinRole.OUTPUT, PinSide.BOTTOM),
+        pin("LR", "L/R", PinRole.PASSIVE, PinSide.BOTTOM)
+    )
+)
+private val psu5v5a = part(
+    "psu-5v5a", "Bench PSU 5 V 5 A", "Power",
+    "The servo-rail supply: 5 V at up to 5 A, screw-terminal outputs ×2.",
+    w = 110f, h = 55f,
+    pins = pins(
+        pin("POS", "5V", PinRole.POWER_OUT, PinSide.RIGHT, volts = 5.0, maxVolts = 5.5),
+        pin("NEG", "GND", PinRole.GROUND, PinSide.RIGHT, volts = 0.0, maxVolts = 30.0),
+        pin("POS2", "5V", PinRole.POWER_OUT, PinSide.RIGHT, volts = 5.0, maxVolts = 5.5),
+        pin("NEG2", "GND", PinRole.GROUND, PinSide.RIGHT, volts = 0.0, maxVolts = 30.0)
+    )
+)
+
 val ALL_PARTS: List<PartDef> = listOf(
     // Bench
     breadboard830, breadboard400, jumperSet, usbCable,
@@ -614,7 +703,9 @@ val ALL_PARTS: List<PartDef> = listOf(
     // Modules
     microsd,
     // Mosaico
-    batteryTile, cameraOv2640, touchDisplay
+    batteryTile, cameraOv2640, touchDisplay,
+    // Phase 6
+    pca9685, servoMg996r, servoMg90s, vl53l5cx, apds9960, ld2410c, inmp441, psu5v5a
 )
 
 fun partById(id: String): PartDef? = ALL_PARTS.firstOrNull { it.id == id }

@@ -32,6 +32,9 @@ class FakeBenchController(
 ) : BenchController {
 
     var project: Project = initialProject
+    /** Optional full multi-board project for snapshot() (null = single-board). */
+    var fullProject: Project? = null
+    var activeBenchId: String = "main"
     val console: MutableList<String> = mutableListOf()
     var runState: RunState = RunState.IDLE
     var activeEngine: RunEngine = RunEngine.MICROPYTHON
@@ -47,7 +50,9 @@ class FakeBenchController(
         findings = Validator.validate(project),
         console = console.toList(),
         runState = runState,
-        activeEngine = activeEngine
+        activeEngine = activeEngine,
+        full = fullProject ?: project,
+        activeBenchId = activeBenchId
     )
 
     override fun placePart(partId: String, x: Float?, y: Float?): PlacedPart? {

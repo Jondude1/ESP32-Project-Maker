@@ -154,3 +154,81 @@ is driving the bench — THE TAB -> ATHENA LINK IS PROVEN on device. Phase 3 is
 now verified end to end on Jon's real hardware. Try-next suggested: World tab
 motion toggle should flip the display to MOTION! and turn the NeoPixels red
 under the Arduino sketch too.
+
+## 2026-12-03 — Phase 4 COMPLETE: v0.4.0 shipped (agent dock, teach, live session)
+Helios verified: GitHub releases/latest = v0.4.0 (APK 18,513,549 B); live
+relay healthy on Athena :8651 (app_connected=false, awaiting Jon); BenchCore
+still healthy. Coordinator verification: 132/132 tests clean rerun; real-
+Hermes e2e PASSED (empty bench -> agent placed LED+resistor, self-corrected
+3 wire errors from fed-back results, exact topology, undo unwound to empty);
+live pipe proven via real app client (JVM harness) + tools/live_session.py
+CLI against the Athena relay (place_part executed with "Helios (live):"
+announcements). Hermes protocol = single-message "bench scripting language"
+framing (27-call probe series; native tools/JSON blocks all detoured).
+HERMES IS SLOW: 15-95 s/call, multi-step turns can take minutes.
+JON ON-DEVICE TODO: (1) update to v0.4.0; (2) Guide tab: paste Atlas hub
+token once -> Connect (Hermes key auto-provisions); (3) live session: paste
+relay token once (in Athena C:\Users\jon\mediastack\liverelay\.env — Helios
+can read it out on request), start session in Guide tab, then talk to Helios
+in chat; (4) try Teach "Sense the room" + a bench-pack export/import.
+Nothing in v0.4.0 has run on the Tab yet — device confirmation is Jon's.
+NEXT: Phase 5 (Antigravity polish) per roadmap, then Phase 6.
+
+## 2026-12-03 — Phase 5 COMPLETE: v0.5.0 shipped (Antigravity polish)
+Helios verified releases/latest = v0.5.0 (APK 18,562,701 B) and EYEBALLED the
+evidence renders: contact sheet (10 boards + 60 parts) — parts genuinely
+recognizable (banded resistors, DHT11 blue/DHT22 white, PIR dome, HC-SR04,
+SG90, BME280 purple, breadboards, 9V); bench render — warm stone mat, black
+S3 PCB with silver can + pin labels, bezeled touch display, camera lens,
+curved jumper wires. Presentation-only proven: 132/132 tests with test tree
+md5-identical to v0.4.0; diff confined to appearance/render/theme files;
+Boards/Parts/domain/runtime/agent byte-identical. Rubber-band wire drawing
+landed. NOT yet on Jon's Tab — look-and-feel verdict is his (host renders are
+faithful to the model spec but are not app screenshots).
+ROADMAP STATE: Phases 1-5 done. Remaining: Phase 6 (Advanced Build +
+SolidCraft workflow + Pi flash). Jon's v0.4.0 on-device items (Guide connect,
+teach, live session, packs) also still open on his side.
+
+## 2026-12-03 — Jon: Antigravity does v6's UI/UX/visual overhaul too
+Standing division of labor applies to Phase 6: after slices A-E are
+functionally complete, a final Slice F — Antigravity UI/UX + visual overhaul
+of ALL new v6 surfaces (Advanced Build section, board switcher, project
+view/Fletcher render, new parts' models, flash flow UX) — presentation-only,
+tests unmodified, Phase 5 visual language, fresh evidence renders. v0.6.0
+delivery only after Slice F verifies. Sent to the Phase 6 coordinator.
+
+## 2026-12-03 ~22:09 ET — Phase 7 ordered; monetization shelved
+- Jon asked whether the app could be sold; after a market pass (Wokwi
+  freemium €5.60–20/mo, Tinkercad free, AI newcomers ~€9.99/mo) and a
+  bootstrap cost discussion, Jon SHELVED commercialization — the app
+  stays personal infrastructure. Do not re-raise selling it.
+- Jon ordered PHASE 7 with all six Helios proposals plus the expansion
+  set: guided project path, try-first mode, REPL + error tutor,
+  virtual instruments, build packet, project-view completion, PLUS
+  fault-finding drills, explain-anything, annotated agent changes,
+  circuit pattern library, parts-you-own inventory, power budget,
+  step-through debugging, sim-vs-real logbook, skill map, schematic
+  export. Direction: tools + learning so Jon can make his own
+  projects. Recorded in SPEC.md (Phase 7) + PHASE7-BRIEF.md (slices
+  G–M). Build starts after v0.6.0 delivery, on Jon's "go".
+
+## 2026-12-03 ~22:10 ET — Jon's north star for the app
+Jon: the app is to be his "full diy electronics teacher and simulation
+workbench" — and when he is advanced enough, a fully fledged workbench
+where he tries ideas and sees how they work in real life before ever
+touching a real part. Recorded as the SPEC.md north star: (1) success
+metric = "the sim told the truth" — fidelity over feature count,
+divergences stated never hidden; (2) the teacher must be able to leave
+— end state is Jon working open-endedly with the bench as tools, not
+tutors.
+
+## 2026-12-03 ~22:20 ET — Phase 8 candidate pool written
+All 19 brainstorm items from the evening (truth: HW-in-the-loop
+calibration, fidelity badges, messiness dial; teaching: teach-back,
+mistakes memory, spaced resurfacing, predict-first; independence:
+open briefs, behaviour tests, pipeline shelf, build-today shelf;
+depth: pin X-ray, sizing wizards, time-travel debugging, A/B benches,
+component explorer, two-language mirror, failure museum; horizon:
+analog frontier) written into SPEC.md Phase 8 + PHASE8-BRIEF.md as a
+CANDIDATE POOL — Jon: "we may park some things." Not a build order;
+items graduate only on his go.

@@ -44,8 +44,26 @@ import com.jondude.esp32projectmaker.data.partById
 import com.jondude.esp32projectmaker.domain.Finding
 import com.jondude.esp32projectmaker.domain.Nets
 import com.jondude.esp32projectmaker.domain.Validator
+import com.jondude.esp32projectmaker.domain.validateProject
 import com.jondude.esp32projectmaker.domain.resolvePins
 import com.jondude.esp32projectmaker.model.BOARD_INSTANCE
+import com.jondude.esp32projectmaker.model.BoardBench
+import com.jondude.esp32projectmaker.model.BoardLink
+import com.jondude.esp32projectmaker.model.MAIN_BENCH_ID
+import com.jondude.esp32projectmaker.model.ModelAttachment
+import com.jondude.esp32projectmaker.model.BOARD_INSTANCE
+import com.jondude.esp32projectmaker.data.AssemblyJson
+import com.jondude.esp32projectmaker.data.AssemblyJsonException
+import com.jondude.esp32projectmaker.data.StlMesh
+import com.jondude.esp32projectmaker.data.StlParseException
+import com.jondude.esp32projectmaker.data.StlParser
+import com.jondude.esp32projectmaker.model.activeBenchProject
+import com.jondude.esp32projectmaker.model.benchProject
+import com.jondude.esp32projectmaker.model.effectiveBenches
+import com.jondude.esp32projectmaker.model.FlashRecord
+import com.jondude.esp32projectmaker.flash.flashJson
+import com.jondude.esp32projectmaker.model.toBench
+import com.jondude.esp32projectmaker.model.withBench
 import com.jondude.esp32projectmaker.model.PinRef
 import com.jondude.esp32projectmaker.model.PlacedPart
 import com.jondude.esp32projectmaker.model.Project
@@ -85,12 +103,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
     private val hermesSettings = HermesSettings(app.filesDir)
     private val liveSessionSettings = LiveSessionSettings(app.filesDir)
     private val hermesClient = HermesClient()
+    private val flashSettings = com.jondude.esp32projectmaker.flash.FlashSettings(app.filesDir)
 
     private val _projects = MutableStateFlow<List<Project>>(emptyList())
     val projects: StateFlow<List<Project>> = _projects.asStateFlow()
 
+    /** The FULL project (all benches). Bench UI/bus/agent/teach use [activeProject] / [bench] instead. */
     private val _project = MutableStateFlow<Project>(MosaicoProject.create())
-    val project: StateFlow<Project> = _project.asStateFlow()
+    val fullProject: StateFlow<Project> = _project.asStateFlow()
+
+    private val _activeBenchId = MutableStateFlow(MAIN_BENCH_ID)
+    val activeBenchId: StateFlow<String> = _activeBenchId.asStateFlow()
+
+    /** The active bench as a flattened single-board project. */
+    val activeProject: StateFlow<Project> =
+        combine(_project, _activeBenchId) { p, id -> p.activeBenchProject(id) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, _project.value.activeBenchProject(MAIN_BENCH_ID))
+
+    /** Same flattened view under the name the single-board UI already uses. */
+    val project: StateFlow<Project> get() = activeProject
+
+    private val bench: Project get() = _project.value.activeBenchProject(_activeBenchId.value)
 
     private val _findings = MutableStateFlow<List<Finding>>(emptyList())
     val findings: StateFlow<List<Finding>> = _findings.asStateFlow()
@@ -169,7 +202,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
     private val _environment = MutableStateFlow(EnvironmentState())
     val environment: StateFlow<EnvironmentState> = _environment.asStateFlow()
 
-    private val _bus = MutableStateFlow(HardwareBus(_project.value))
+    private val _bus = MutableStateFlow(HardwareBus(_project.value.activeBenchProject(MAIN_BENCH_ID)))
     private val bus: HardwareBus get() = _bus.value
 
     /** Placed LED instanceId -> lit. */
@@ -188,7 +221,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
     val oledPixels: StateFlow<Map<String, BooleanArray>> =
         _bus.flatMapLatest { it.oledFrames }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
+    /** Servo instanceId -> live angle (deg) on the active bench's bus; drives the Project view joints. */
+    val servoAngles: StateFlow<Map<String, Double>> =
+        _bus.flatMapLatest { it.servoAngles }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** The active bench's bus environment (sensor values the code actually sees) for Project view overlays. */
+    val busEnvironment: StateFlow<EnvironmentState> =
+        _bus.flatMapLatest { it.environment }.stateIn(viewModelScope, SharingStarted.Eagerly, EnvironmentState())
+
     private val sharedConsole = MutableStateFlow<List<String>>(emptyList())
+
+    // ------------------------------------------------------------ Project view model store (Phase 6D)
+    private fun modelDir(projectId: String) = java.io.File(getApplication<Application>().filesDir, "models/$projectId")
+
+    private val meshCache = HashMap<String, StlMesh>()
+
+    /**
+     * Imports an STL (+ optional joint-metadata JSON text) into filesDir/models/<projectId>/ and records the attachment.
+     * Returns null on success or a plain error message. A metadata assembly replaces the project's assembly; the
+     * metadata attachment whose fileName matches [fileName] supplies the transform / joint.
+     */
+    fun attachModel(fileName: String, stl: ByteArray, metadataJson: String? = null, partInstanceId: String? = null): String? {
+        try { StlParser.parse(stl) } catch (e: StlParseException) { return e.message }
+        val meta = try { metadataJson?.let { AssemblyJson.decode(it) } } catch (e: AssemblyJsonException) { return e.message }
+        val full = _project.value
+        val safe = fileName.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "model.stl" }
+        val dir = modelDir(full.id)
+        try {
+            dir.mkdirs()
+            java.io.File(dir, safe).writeBytes(stl)
+        } catch (e: Throwable) {
+            return "Could not store the model: ${e.message ?: e}"
+        }
+        meshCache.remove("${full.id}/$safe")
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(stl).joinToString("") { "%02x".format(it) }
+        val fromMeta = meta?.attachments?.firstOrNull { it.fileName == fileName || it.fileName == safe }
+        val att = (fromMeta ?: ModelAttachment(
+            benchId = _activeBenchId.value,
+            partInstanceId = partInstanceId ?: BOARD_INSTANCE,
+            fileName = safe
+        )).copy(fileName = safe, sha256 = sha)
+        val rest = full.modelAttachments.filterNot { it.benchId == att.benchId && it.fileName == att.fileName }
+        commitFull(
+            full.copy(
+                assembly = meta?.assembly?.takeIf { it.joints.isNotEmpty() } ?: full.assembly,
+                modelAttachments = rest + att
+            ),
+            rebuild = false
+        )
+        return null
+    }
+
+    /** Loads (and caches) an attached STL from the model store, or null if the file is missing/corrupt. */
+    fun attachmentMesh(a: ModelAttachment): StlMesh? {
+        val id = _project.value.id
+        return meshCache.getOrPut("$id/${a.fileName}") {
+            try { StlParser.parse(java.io.File(modelDir(id), a.fileName).readBytes()) } catch (e: Throwable) { return null }
+        }
+    }
 
     private val runner: MicroPythonRunner = try {
         System.loadLibrary("micropython_bench")
@@ -323,17 +413,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
             val first = firstBootProjects()
             _projects.value = first
             _project.value = first.first()
+            _activeBenchId.value = _project.value.effectiveBenches().first().benchId
             persist()
         } else {
             _projects.value = saved
             _project.value = saved.firstOrNull { it.id == lastId } ?: saved.first()
+            _activeBenchId.value = _project.value.effectiveBenches().first().benchId
         }
         revalidate()
         rebuildBus()
         viewModelScope.launch {
             runState.collect { rs ->
                 val engine = teachEngine ?: return@collect
-                engine.onRunStateChanged(_project.value, rs, _activeEngine.value)
+                engine.onRunStateChanged(bench, rs, _activeEngine.value)
                 publishTeachSnapshot()
             }
         }
@@ -436,7 +528,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
     }
 
     fun startLesson(lesson: Lesson = SenseTheRoom.lesson) {
-        val currentBoard = _project.value.boardId
+        val currentBoard = bench.boardId
         if (currentBoard != lesson.requiredBoardId) {
             _teachBoardMismatch.value =
                 "This lesson is built for ${boardById(lesson.requiredBoardId).name}, " +
@@ -457,7 +549,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
     fun nextTeachStep() {
         val engine = teachEngine ?: return
         val rs = RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value)
-        engine.next(_project.value, rs, _activeEngine.value)
+        engine.next(bench, rs, _activeEngine.value)
         publishTeachSnapshot()
     }
 
@@ -466,7 +558,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
         if (_agentBusy.value) return
         val engine = teachEngine ?: return
         val step = engine.currentStep ?: return
-        val calls = step.agentActions(_project.value)
+        val calls = step.agentActions(bench)
         if (calls.isEmpty()) return
         for (call in calls) {
             val outcome = agentTools.execute(call.tool, call.args)
@@ -474,7 +566,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
             _canUndoAgent.value = agentTools.canUndo
             if (call.tool == "run" && outcome.ok && step is LessonStep.Run) {
                 val rs = RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value)
-                engine.recordRun(step.language, _project.value, rs, _activeEngine.value)
+                engine.recordRun(step.language, bench, rs, _activeEngine.value)
             }
         }
         syncTeachWithBench()
@@ -516,7 +608,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
             return
         }
         val rs = RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value)
-        engine.onProjectChanged(_project.value, rs, _activeEngine.value)
+        engine.onProjectChanged(bench, rs, _activeEngine.value)
         publishTeachSnapshot()
     }
 
@@ -526,15 +618,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
             return
         }
         val rs = RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value)
-        val snap = engine.snapshot(_project.value, rs, _activeEngine.value)
+        val snap = engine.snapshot(bench, rs, _activeEngine.value)
         _teachState.value = snap
 
         val step = snap.currentStep
         if (step is LessonStep.Wire && step.id != lastTeachHighlightStepId) {
             lastTeachHighlightStepId = step.id
-            val pins = step.targetPins(_project.value)
+            val pins = step.targetPins(bench)
             if (pins.isNotEmpty()) setHighlight(BenchHighlight(pins = pins))
-        } else if (step !is LessonStep.Wire && lastTeachHighlightStepId != null) {
+        } else if (step is LessonStep.HighlightPart && step.id != lastTeachHighlightStepId) {
+            lastTeachHighlightStepId = step.id
+            setHighlight(step.targetInstance(bench)?.let { BenchHighlight(partInstanceId = it) })
+        } else if (step !is LessonStep.Wire && step !is LessonStep.HighlightPart && lastTeachHighlightStepId != null) {
             lastTeachHighlightStepId = null
             setHighlight(null)
         }
@@ -544,32 +639,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
     private fun rebuildBus() {
         if (runner.state.value == RunState.RUNNING) { runner.stop() }
         if (arduinoRunner.state.value == RunState.RUNNING) { arduinoRunner.stop() }
-        val b = HardwareBus(_project.value)
+        val b = HardwareBus(bench)
         b.environment.value = _environment.value
         b.refresh()
         _bus.value = b
         BenchBridge.bus = b
     }
 
+    /** [new] is a flattened bench project (the active bench); it is written back into the full project. */
     private fun update(new: Project) {
-        val old = _project.value
+        val old = bench
         val structureChanged = new.id != old.id || new.boardId != old.boardId || new.wires != old.wires ||
             new.parts != old.parts || new.boardX != old.boardX || new.boardY != old.boardY
         if (structureChanged) {
             _highlight.value = null
         }
-        _project.value = new
+        val full = _project.value
+        val benchId = _activeBenchId.value
+        val benchName = full.effectiveBenches().firstOrNull { it.benchId == benchId }?.name ?: new.name
+        val merged = full.copy(name = new.name).withBench(new.toBench(benchId, benchName))
+        _project.value = merged
         if (new.id != old.id || new.boardId != old.boardId || new.wires != old.wires ||
             new.parts.map { it.instanceId to it.partId } != old.parts.map { it.instanceId to it.partId }
         ) rebuildBus()
-        _projects.value = _projects.value.map { if (it.id == new.id) new else it }
+        _projects.value = _projects.value.map { if (it.id == merged.id) merged else it }
         revalidate()
         persist()
         syncTeachWithBench()
     }
 
     private fun revalidate() {
-        _findings.value = Validator.validate(_project.value)
+        _findings.value = Validator.validateProject(_project.value)
     }
 
     private fun persist() {
@@ -582,7 +682,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
 
     /** Pins of the highlighted net (from the selected wire or selected pin). */
     fun highlightedNet(): Set<PinRef> {
-        val p = _project.value
+        val p = bench
         val nets = Nets(p)
         _selectedWireId.value?.let { wid ->
             val w = p.wires.firstOrNull { it.id == wid } ?: return emptySet()
@@ -596,6 +696,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
     fun openProject(id: String) {
         val target = _projects.value.firstOrNull { it.id == id } ?: return
         _project.value = target
+        _activeBenchId.value = target.effectiveBenches().first().benchId
         clearSelection()
         _highlight.value = null
         _teachBoardMismatch.value = null
@@ -614,6 +715,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
         )
         _projects.value = _projects.value + p
         _project.value = p
+        _activeBenchId.value = MAIN_BENCH_ID
         clearSelection()
         _highlight.value = null
         _teachBoardMismatch.value = null
@@ -629,6 +731,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
         _projects.value = _projects.value.filterNot { it.id == id }
         if (_project.value.id == id) {
             _project.value = _projects.value.first()
+            _activeBenchId.value = _project.value.effectiveBenches().first().benchId
             _highlight.value = null
             _teachBoardMismatch.value = null
             revalidate()
@@ -636,6 +739,172 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
             syncTeachWithBench()
         }
         persist()
+    }
+
+    // ------------------------------------------------------------ Flash to a real board (Phase 6 Slice E)
+    private val _flashSettings = MutableStateFlow(flashSettings.load())
+    val flashSettingsState: StateFlow<com.jondude.esp32projectmaker.flash.FlashSettingsData> = _flashSettings.asStateFlow()
+    private val flashTransport = com.jondude.esp32projectmaker.flash.OkHttpFlashTransport()
+    private val flashClient = com.jondude.esp32projectmaker.flash.FlashClient(flashTransport) { _flashSettings.value }
+    private val compileClient = com.jondude.esp32projectmaker.flash.CompileClient(flashTransport) { _flashSettings.value }
+
+    private val _flashHealth = MutableStateFlow("Not checked yet.")
+    val flashHealthLine: StateFlow<String> = _flashHealth.asStateFlow()
+    private val _flashDevices = MutableStateFlow<List<com.jondude.esp32projectmaker.flash.FlashDevice>>(emptyList())
+    val flashDevices: StateFlow<List<com.jondude.esp32projectmaker.flash.FlashDevice>> = _flashDevices.asStateFlow()
+    private val _flashStatus = MutableStateFlow("")
+    val flashStatus: StateFlow<String> = _flashStatus.asStateFlow()
+    private val _flashLog = MutableStateFlow("")
+    val flashLog: StateFlow<String> = _flashLog.asStateFlow()
+    private val _flashBusy = MutableStateFlow(false)
+    val flashBusy: StateFlow<Boolean> = _flashBusy.asStateFlow()
+
+    fun saveFlashSettings(baseUrl: String, token: String) {
+        val next = _flashSettings.value.copy(baseUrl = baseUrl.trim(), token = token.trim())
+        _flashSettings.value = next
+        flashSettings.save(next)
+        _flashSettings.value = flashSettings.load()
+        refreshFlashHealth()
+    }
+
+    fun refreshFlashHealth() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val h = flashClient.health()
+            _flashHealth.value = if (h == null) {
+                "Can't reach flashd on the Pi at ${_flashSettings.value.baseUrl} — is the Pi on and on this network?"
+            } else {
+                "flashd ${h.version} on the Pi — espflash ${if (h.espflash) "ready" else "NOT found"}, firmware: " +
+                    (h.firmware.joinToString(", ").ifBlank { "none installed" })
+            }
+        }
+    }
+
+    private fun shimContents(): Map<String, String> {
+        val assets = getApplication<Application>().assets
+        return com.jondude.esp32projectmaker.data.SHIM_FILES.mapNotNull { f ->
+            runCatching { f to assets.open("pyshims/$f").bufferedReader().use { it.readText() } }.getOrNull()
+        }.toMap()
+    }
+
+    private fun activeBenchDef(): com.jondude.esp32projectmaker.model.BoardBench {
+        val all = _project.value.effectiveBenches()
+        return all.firstOrNull { it.benchId == _activeBenchId.value } ?: all.first()
+    }
+
+    private fun addFlashRecord(r: FlashRecord) {
+        val full = _project.value
+        val next = full.copy(flashRecords = full.flashRecords + r)
+        _project.value = next
+        _projects.value = _projects.value.map { if (it.id == next.id) next else it }
+        persist()
+    }
+
+    /**
+     * Builds the flash package for the ACTIVE bench and returns its request JSON (expectedMac ""), recording an
+     * "exported" entry. An Arduino export is source-only (no binaries): flashd refuses it, which is honest.
+     */
+    fun exportFlashPackage(language: String): String {
+        val full = _project.value
+        val b = activeBenchDef()
+        val pkg = if (language == com.jondude.esp32projectmaker.data.LANG_ARDUINO)
+            com.jondude.esp32projectmaker.data.buildArduinoPackage(full, b, emptyList())
+        else com.jondude.esp32projectmaker.data.buildMicroPythonPackage(full, b, shimContents())
+        addFlashRecord(
+            FlashRecord(b.benchId, "", pkg.manifest.packageHash, language, System.currentTimeMillis(), "exported")
+        )
+        return pkg.requestJson()
+    }
+
+    fun detectBoards() {
+        if (_flashBusy.value) return
+        _flashStatus.value = "Looking for boards on the Pi…"
+        viewModelScope.launch(Dispatchers.IO) {
+            val r = flashClient.detect()
+            if (r.error != null) {
+                _flashDevices.value = emptyList()
+                _flashStatus.value = r.error
+            } else {
+                _flashDevices.value = r.value.orEmpty()
+                _flashStatus.value = if (r.value.isNullOrEmpty()) "No boards found — plug a board into the Pi."
+                else "Found ${r.value.size} board(s)."
+            }
+        }
+    }
+
+    fun flashToBoard(device: com.jondude.esp32projectmaker.flash.FlashDevice, language: String, flashFirmware: Boolean) {
+        if (_flashBusy.value) return
+        _flashBusy.value = true
+        _flashLog.value = ""
+        val full = _project.value
+        val b = activeBenchDef()
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val pkg = if (language == com.jondude.esp32projectmaker.data.LANG_ARDUINO) {
+                    _flashStatus.value = "Compiling on the home stack…"
+                    val board = boardById(b.boardId)
+                    val out = compileClient.compile(
+                        b.boardId, com.jondude.esp32projectmaker.data.flashChipString(board.chip),
+                        b.arduinoCode, b.arduinoLibraries
+                    )
+                    if (!out.ok) {
+                        _flashStatus.value = "Compile failed" + (if (out.stage.isNotBlank()) " (${out.stage})" else "") + ": ${out.message}"
+                        return@launch
+                    }
+                    com.jondude.esp32projectmaker.data.buildArduinoPackage(full, b, out.binaries)
+                } else {
+                    com.jondude.esp32projectmaker.data.buildMicroPythonPackage(full, b, shimContents())
+                }
+                fun record(result: String, boot: String = "") = addFlashRecord(
+                    FlashRecord(b.benchId, device.mac, pkg.manifest.packageHash, language, System.currentTimeMillis(), result, boot)
+                )
+                _flashStatus.value = "Sending the package to the Pi…"
+                val posted = flashClient.postJob(
+                    pkg.requestJson(expectedMac = device.mac, flashFirmware = flashFirmware && language != com.jondude.esp32projectmaker.data.LANG_ARDUINO, port = device.port)
+                )
+                val jobId = posted.value
+                if (jobId == null) {
+                    _flashStatus.value = posted.error ?: "Couldn't start the flash job."
+                    return@launch
+                }
+                _flashStatus.value = "Flashing…"
+                val deadline = System.currentTimeMillis() + 5 * 60_000L
+                var polls = 0
+                while (System.currentTimeMillis() < deadline) {
+                    delay(2000)
+                    val r = flashClient.getJob(jobId)
+                    val job = r.value
+                    if (job == null) {
+                        // Tolerate a few transient read failures before giving up.
+                        if (++polls >= 5) { _flashStatus.value = r.error ?: "Lost contact with the Pi."; return@launch }
+                        continue
+                    }
+                    polls = 0
+                    _flashLog.value = job.log
+                    when (job.status) {
+                        "done" -> {
+                            val boot = runCatching {
+                                (flashJson.parseToJsonElement(job.resultJson.orEmpty()) as kotlinx.serialization.json.JsonObject)["bootLog"]
+                                    ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                            }.getOrNull().orEmpty()
+                            record("flashed", boot)
+                            _flashStatus.value = "Flashed to ${device.mac}."
+                            return@launch
+                        }
+                        "error" -> {
+                            val msg = job.error ?: "the flash job failed"
+                            record("error: ${msg.take(200)}")
+                            _flashStatus.value = "Flash failed: $msg"
+                            return@launch
+                        }
+                    }
+                }
+                _flashStatus.value = "Timed out waiting for the Pi (5 min). Check the log above and the Pi."
+            } catch (e: Throwable) {
+                _flashStatus.value = "Flash failed: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                _flashBusy.value = false
+            }
+        }
     }
 
     /** Serialises the currently open project as a shareable bench pack JSON string. */
@@ -657,6 +926,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
         }
         _projects.value = _projects.value + imported
         _project.value = imported
+        _activeBenchId.value = imported.effectiveBenches().first().benchId
         clearSelection()
         _highlight.value = null
         _teachBoardMismatch.value = null
@@ -670,7 +940,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
 
     fun renameProject(name: String) {
         if (name.isBlank()) return
-        update(_project.value.copy(name = name))
+        update(bench.copy(name = name))
         liveSessionClient.notifyProjectChanged(name)
     }
 
@@ -678,12 +948,79 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
         if (!canEdit()) return
         val newBoard = boardById(boardId)
         val validPinIds = newBoard.pins.map { it.id }.toSet()
-        val kept = _project.value.wires.filter { w ->
+        val kept = bench.wires.filter { w ->
             (w.from.instanceId != BOARD_INSTANCE || w.from.pinId in validPinIds) &&
                 (w.to.instanceId != BOARD_INSTANCE || w.to.pinId in validPinIds)
         }
         clearSelection()
-        update(_project.value.copy(boardId = boardId, wires = kept))
+        update(bench.copy(boardId = boardId, wires = kept))
+    }
+
+    // ------------------------------------------------------------ multi-board
+    fun selectBench(benchId: String) {
+        if (!canEdit()) return
+        if (benchId == _activeBenchId.value) return
+        if (_project.value.effectiveBenches().none { it.benchId == benchId }) return
+        _activeBenchId.value = benchId
+        clearSelection()
+        _highlight.value = null
+        rebuildBus()
+        syncTeachWithBench()
+    }
+
+    fun addBench(boardId: String, name: String) {
+        if (!canEdit()) return
+        val full = _project.value
+        val existing = full.effectiveBenches()
+        var n = existing.size + 1
+        while (existing.any { it.benchId == "board-$n" }) n++
+        val id = "board-$n"
+        val displayName = name.ifBlank { boardById(boardId).name }
+        val added = BoardBench(benchId = id, name = displayName, boardId = boardId)
+        // Materialise first so the existing bench keeps its place, then append the new one.
+        commitFull(full.copy(benches = existing + added), rebuild = false)
+    }
+
+    fun removeBench(benchId: String): Boolean {
+        if (!canEdit()) return false
+        val full = _project.value
+        val all = full.effectiveBenches()
+        if (all.size <= 1 || all.none { it.benchId == benchId }) return false
+        val rest = all.filterNot { it.benchId == benchId }
+        val newActive = if (_activeBenchId.value == benchId) rest.first().benchId else _activeBenchId.value
+        val links = full.links.filterNot { it.fromBenchId == benchId || it.toBenchId == benchId }
+        _activeBenchId.value = newActive
+        val keep = rest.first { it.benchId == newActive }
+        commitFull(full.copy(benches = rest, links = links).benchProject(keep))
+        return true
+    }
+
+    fun renameBench(benchId: String, name: String) {
+        if (name.isBlank()) return
+        val full = _project.value
+        val all = full.effectiveBenches()
+        if (all.none { it.benchId == benchId }) return
+        commitFull(full.copy(benches = all.map { if (it.benchId == benchId) it.copy(name = name) else it }), rebuild = false)
+    }
+
+    fun addLink(link: BoardLink) {
+        commitFull(_project.value.copy(links = _project.value.links + link))
+    }
+
+    fun removeLink(linkId: String) {
+        commitFull(_project.value.copy(links = _project.value.links.filterNot { it.id == linkId }))
+    }
+
+    /** Replaces the full project (bench list / links changed) and refreshes derived state. */
+    private fun commitFull(next: Project, rebuild: Boolean = true) {
+        _project.value = next
+        _projects.value = _projects.value.map { if (it.id == next.id) next else it }
+        _highlight.value = null
+        clearSelection()
+        revalidate()
+        if (rebuild) rebuildBus()
+        persist()
+        syncTeachWithBench()
     }
 
     // ------------------------------------------------------------ bench edits & BenchController
@@ -691,10 +1028,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
     override fun canEdit(): Boolean =
         RunLock.canEdit(RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value))
 
-    override fun currentProject(): Project = _project.value
+    override fun currentProject(): Project = bench
 
     override fun snapshot(): BenchSnapshot = buildBenchSnapshot(
-        project = _project.value,
+        project = bench,
+        full = _project.value,
+        activeBenchId = _activeBenchId.value,
         findings = _findings.value,
         console = sharedConsole.value,
         runState = RunLock.combinedState(runner.state.value, arduinoRunner.state.value, _activeEngine.value),
@@ -705,20 +1044,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
         if (!canEdit()) return
         val def = partById(partId) ?: return
         instanceCounter++
-        val n = _project.value.parts.size
+        val n = bench.parts.size
         val placed = PlacedPart(
             instanceId = "${def.id}-${UUID.randomUUID().toString().take(6)}",
             partId = partId,
             x = 420f + (n % 4) * 30f,
             y = 420f + (n % 3) * 30f
         )
-        update(_project.value.copy(parts = _project.value.parts + placed))
+        update(bench.copy(parts = bench.parts + placed))
     }
 
     override fun placePart(partId: String, x: Float?, y: Float?): PlacedPart? {
         if (!canEdit()) return null
         val def = partById(partId) ?: return null
-        val p = _project.value
+        val p = bench
         val n = p.parts.size
         val placed = PlacedPart(
             instanceId = nextSequentialInstanceId(p, def.id),
@@ -732,7 +1071,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
 
     override fun removePart(instanceId: String): Boolean {
         if (!canEdit()) return false
-        val p = _project.value
+        val p = bench
         if (p.parts.none { it.instanceId == instanceId }) return false
         update(
             p.copy(
@@ -746,7 +1085,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
 
     override fun movePart(instanceId: String, x: Float, y: Float): Boolean {
         if (!canEdit()) return false
-        val p = _project.value
+        val p = bench
         if (p.parts.none { it.instanceId == instanceId }) return false
         update(p.copy(parts = p.parts.map { if (it.instanceId == instanceId) it.copy(x = x, y = y) else it }))
         return true
@@ -754,18 +1093,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
 
     /** Delta moves read the CURRENT position, so a drag gesture never applies a stale captured x/y. */
     fun movePartBy(instanceId: String, dx: Float, dy: Float) {
-        val cur = _project.value.parts.firstOrNull { it.instanceId == instanceId } ?: return
+        val cur = bench.parts.firstOrNull { it.instanceId == instanceId } ?: return
         movePart(instanceId, cur.x + dx, cur.y + dy)
     }
 
     fun moveBoardBy(dx: Float, dy: Float) {
-        val p = _project.value
+        val p = bench
         moveBoard(p.boardX + dx, p.boardY + dy)
     }
 
     fun moveBoard(x: Float, y: Float) {
         if (!canEdit()) return
-        update(_project.value.copy(boardX = x, boardY = y))
+        update(bench.copy(boardX = x, boardY = y))
     }
 
     // ------------------------------------------------------------ wiring
@@ -790,7 +1129,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
     fun addWire(a: PinRef, b: PinRef, color: String?): Wire? {
         if (!canEdit()) return null
         if (a == b) return null
-        val p = _project.value
+        val p = bench
         val exists = p.wires.any {
             (it.from == a && it.to == b) || (it.from == b && it.to == a)
         }
@@ -807,7 +1146,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
 
     override fun removeWire(wireId: String): Boolean {
         if (!canEdit()) return false
-        val p = _project.value
+        val p = bench
         if (p.wires.none { it.id == wireId }) return false
         update(p.copy(wires = p.wires.filterNot { it.id == wireId }))
         if (_selectedWireId.value == wireId) _selectedWireId.value = null
@@ -823,8 +1162,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
     }
 
     override fun code(language: CodeLanguage): String = when (language) {
-        CodeLanguage.MICROPYTHON -> _project.value.microPythonCode
-        CodeLanguage.ARDUINO -> _project.value.arduinoCode
+        CodeLanguage.MICROPYTHON -> bench.microPythonCode
+        CodeLanguage.ARDUINO -> bench.arduinoCode
     }
 
     override fun run(language: CodeLanguage): Boolean {
@@ -860,7 +1199,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
     fun deleteSelectedWire() {
         if (!canEdit()) return
         val wid = _selectedWireId.value ?: return
-        update(_project.value.copy(wires = _project.value.wires.filterNot { it.id == wid }))
+        update(bench.copy(wires = bench.wires.filterNot { it.id == wid }))
         _selectedWireId.value = null
     }
 
@@ -870,12 +1209,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
 
     // ------------------------------------------------------------ code + simulation
     fun updateCode(code: String) {
-        update(_project.value.copy(microPythonCode = code))
+        update(bench.copy(microPythonCode = code))
     }
 
     /** The example matching the open project: Mosaico's script for the Mosaico bench, the starter script otherwise. */
     fun loadDemoScript() = updateCode(
-        if (_project.value.id == MosaicoProject.ID) MosaicoScript.MICROPYTHON else DemoScript.MICROPYTHON
+        if (bench.id == MosaicoProject.ID) MosaicoScript.MICROPYTHON else DemoScript.MICROPYTHON
     )
 
     fun runCode() {
@@ -883,26 +1222,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
         if (arduinoRunner.state.value == RunState.RUNNING) arduinoRunner.stop()
         _activeEngine.value = RunEngine.MICROPYTHON
         rebuildBus() // fresh bus from the current project: code sees the bench exactly as wired
-        runner.start(_project.value.microPythonCode)
-        teachEngine?.recordRun(CodeLanguage.MICROPYTHON, _project.value, runner.state.value, _activeEngine.value)
+        runner.start(bench.microPythonCode)
+        teachEngine?.recordRun(CodeLanguage.MICROPYTHON, bench, runner.state.value, _activeEngine.value)
         publishTeachSnapshot()
     }
 
     fun stopCode() = runner.stop()
 
     fun updateArduinoCode(code: String) {
-        update(_project.value.copy(arduinoCode = code))
+        update(bench.copy(arduinoCode = code))
     }
 
     fun updateArduinoLibraries(libraries: List<String>) {
-        update(_project.value.copy(arduinoLibraries = libraries.map { it.trim() }.filter { it.isNotEmpty() }))
+        update(bench.copy(arduinoLibraries = libraries.map { it.trim() }.filter { it.isNotEmpty() }))
     }
 
     /** Loads the matching Arduino demo sketch + libraries for the open project. */
     fun loadArduinoDemo() {
-        val isMosaico = _project.value.id == MosaicoProject.ID
+        val isMosaico = bench.id == MosaicoProject.ID
         update(
-            _project.value.copy(
+            bench.copy(
                 arduinoCode = if (isMosaico) ArduinoDemos.MOSAICO else ArduinoDemos.DEMO,
                 arduinoLibraries = if (isMosaico) ArduinoDemos.MOSAICO_LIBRARIES else ArduinoDemos.DEMO_LIBRARIES
             )
@@ -914,9 +1253,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app), BenchController {
         if (arduinoRunner.state.value == RunState.RUNNING) arduinoRunner.stop()
         _activeEngine.value = RunEngine.ARDUINO
         rebuildBus() // fresh bus from the current project: sketch sees the bench exactly as wired
-        val p = _project.value
+        val p = bench
         arduinoRunner.start(_benchCoreAddress.value, p.arduinoCode, p.arduinoLibraries)
-        teachEngine?.recordRun(CodeLanguage.ARDUINO, _project.value, arduinoRunner.state.value, _activeEngine.value)
+        teachEngine?.recordRun(CodeLanguage.ARDUINO, bench, arduinoRunner.state.value, _activeEngine.value)
         publishTeachSnapshot()
     }
 

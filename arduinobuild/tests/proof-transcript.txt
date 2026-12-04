@@ -1,0 +1,35 @@
+# arduinobuild proof transcript — live service on Athena (100.67.98.121:8653)
+# Run by the Phase 6 coordinator, 2026-12-04, against the deployed
+# arduinobuild:1.0.0 image (docker compose, restart unless-stopped).
+
+## GET /health
+{"ok": true, "service": "arduinobuild", "version": "1.0.0",
+ "arduinoCli": "arduino-cli  Version: 1.3.1 Commit: 08ff7e2b Date: 2025-08-28T13:51:45Z",
+ "core": "esp32:esp32 3.2.0 3.3.12 esp32"}
+
+## POST /compile — NeoPixel blink, chip esp32s3, libraries ["Adafruit NeoPixel"]
+Wall time: 10.1 s (warm core cache, native image filesystem)
+{"ok": true, "fqbn": "esp32:esp32:esp32s3", "binaries": [
+  {"name": "bootloader.bin", "address": 0x0,     "size": 20208},
+  {"name": "partitions.bin", "address": 0x8000,  "size": 3072},
+  {"name": "boot_app0.bin",  "address": 0xe000,  "size": 8192},
+  {"name": "app.bin",        "address": 0x10000, "size": 313456}]}
+(app.bin 313,456 bytes > 100 KB as required; base64 payloads verified by decode.)
+
+## POST /compile — the real Fletcher body sketch (FletcherArduino.BODY,
+## libraries [Adafruit PCA9685, VL53L5CX, APDS9960, BenchSensors, Adafruit NeoPixel])
+{"ok": false, "stage": "libraries",
+ "message": "BenchSensors is a simulator-only library (it fakes sensors inside BenchCore) and has no real Arduino equivalent, so this sketch can't be compiled for a real board as written."}
+
+## POST /compile — syntax-error sketch
+Wall time: 3.5 s
+{"ok": false, "stage": "compile",
+ "message": "... sketch.ino:1:16: error: invalid use of 'this' in non-member function ... Error during build: exit status 1"}
+(The full message also carries a harmless arduino-cli warning about the
+installer-era file:// index path /ctx/mirror not existing in the image;
+compiles proceed regardless — see PHASE6-REPORT.md.)
+
+## Installer-container compile proof (pre-image, same tree)
+arduino-cli compile --fqbn esp32:esp32:esp32s3 of the same blink sketch:
+"Sketch uses 313306 bytes (23%) of program storage space" — COMPILE_EXIT=0,
+outputs blink.ino.bin 313456 B, bootloader 20208 B, partitions 3072 B.

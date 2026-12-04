@@ -19,7 +19,9 @@ enum class DetailKind {
     MOTOR_DRIVER, RELAY_MODULE, SOLENOID, BUZZER, RESISTOR, POTENTIOMETER,
     CAPACITOR, DIODE, TRANSISTOR, BUTTON, TOGGLE_SWITCH, ROTARY_ENCODER,
     KEYPAD, JOYSTICK, REED_SWITCH, BATTERY_9V, BATTERY_CELL, BATTERY_TILE,
-    POWER_MODULE, SD_MODULE, LEVEL_SHIFTER, CABLE, GENERIC
+    POWER_MODULE, SD_MODULE, LEVEL_SHIFTER, CABLE, GENERIC,
+    TOF_SENSOR, GESTURE_SENSOR, MMWAVE_SENSOR, MIC_MODULE,
+    PCA9685, BENCH_PSU
 }
 
 data class PartAppearance(
@@ -287,6 +289,40 @@ fun appearanceFor(part: PartDef): PartAppearance = when (part.id) {
     "buck-converter" -> app(
         0xFF1565C0,
         detail = DetailKind.POWER_MODULE, secondary = 0xFF263238, tertiary = 0xFFEF5350
+    )
+
+    // Phase 6
+    "pca9685" -> app(
+        0xFF10489A, ShapeKind.RECT, 0xFF212121,
+        detail = DetailKind.PCA9685, secondary = 0xFF1E2228, tertiary = 0xFFFFFFFF
+    )
+    "servo-mg996r" -> app(
+        0xFF22262B, ShapeKind.RECT, 0xFFFFCA28,
+        detail = DetailKind.SERVO, secondary = 0xFFECEFF1, tertiary = 0xFF3E454D
+    )
+    "servo-mg90s" -> app(
+        0xFF1B4F8A, ShapeKind.RECT, 0xFFFFCA28,
+        detail = DetailKind.SERVO, secondary = 0xFFF2F5F8, tertiary = 0xFF0E325C
+    )
+    "vl53l5cx" -> app(
+        0xFF181C21, ShapeKind.RECT, 0xFF4FC3F7,
+        detail = DetailKind.TOF_SENSOR, secondary = 0xFF0D1014, tertiary = 0xFF90CAF9
+    )
+    "apds9960" -> app(
+        0xFF201D2A, ShapeKind.RECT, 0xFF9575CD,
+        detail = DetailKind.GESTURE_SENSOR, secondary = 0xFF0E1015, tertiary = 0xFFEDE7F6
+    )
+    "ld2410c" -> app(
+        0xFFF4F1EA, ShapeKind.RECT, 0xFFD4A024,
+        detail = DetailKind.MMWAVE_SENSOR, secondary = 0xFFC99720, tertiary = 0xFF2B2620
+    )
+    "inmp441" -> app(
+        0xFF1C2026, ShapeKind.ROUND, 0xFFD4AF37,
+        detail = DetailKind.MIC_MODULE, secondary = 0xFFD4AF37, tertiary = 0xFFFFFFFF
+    )
+    "psu-5v5a" -> app(
+        0xFF3A424A, ShapeKind.RECT, 0xFFD32F2F,
+        detail = DetailKind.BENCH_PSU, secondary = 0xFF262B31, tertiary = 0xFFF5F0E6
     )
 
     else -> when (part.category) {

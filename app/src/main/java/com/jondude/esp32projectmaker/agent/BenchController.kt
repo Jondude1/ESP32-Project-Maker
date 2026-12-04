@@ -7,6 +7,8 @@ import com.jondude.esp32projectmaker.model.PinRef
 import com.jondude.esp32projectmaker.model.PlacedPart
 import com.jondude.esp32projectmaker.model.Project
 import com.jondude.esp32projectmaker.model.Wire
+import com.jondude.esp32projectmaker.model.effectiveBenches
+import com.jondude.esp32projectmaker.model.toBench
 import com.jondude.esp32projectmaker.runtime.RunEngine
 import com.jondude.esp32projectmaker.runtime.RunState
 import kotlinx.serialization.Serializable
@@ -54,6 +56,17 @@ data class SnapshotFinding(
 )
 
 @Serializable
+data class SnapshotBench(
+    val benchId: String,
+    val name: String,
+    val boardId: String,
+    val partCount: Int,
+    val wireCount: Int,
+    val parts: List<SnapshotPart> = emptyList(),
+    val wires: List<SnapshotWire> = emptyList()
+)
+
+@Serializable
 data class SnapshotRunState(
     val state: String,
     val engine: String
@@ -75,7 +88,9 @@ data class BenchSnapshot(
     val arduinoLibraries: List<String>,
     val findings: List<SnapshotFinding>,
     val consoleTail: List<String>,
-    val runState: SnapshotRunState
+    val runState: SnapshotRunState,
+    val benches: List<SnapshotBench> = emptyList(),
+    val activeBenchId: String = "main"
 )
 
 /**
@@ -121,9 +136,20 @@ fun buildBenchSnapshot(
     findings: List<Finding>,
     console: List<String>,
     runState: RunState,
-    activeEngine: RunEngine
+    activeEngine: RunEngine,
+    full: Project = project,
+    activeBenchId: String = "main"
 ): BenchSnapshot {
     val board = boardById(project.boardId)
+    fun snapParts(parts: List<PlacedPart>) = parts.map { pp ->
+        SnapshotPart(pp.instanceId, pp.partId, partById(pp.partId)?.name ?: pp.partId, pp.x, pp.y)
+    }
+    fun snapWires(wires: List<Wire>) = wires.map { w -> SnapshotWire(id = w.id, from = w.from, to = w.to, color = w.color) }
+    val benches = full.effectiveBenches().map { b ->
+        // The active bench is rendered from the live flattened project so it is never stale.
+        val src = if (b.benchId == activeBenchId) project.toBench(b.benchId, b.name) else b
+        SnapshotBench(b.benchId, b.name, src.boardId, src.parts.size, src.wires.size, snapParts(src.parts), snapWires(src.wires))
+    }
     return BenchSnapshot(
         id = project.id,
         name = project.name,
@@ -153,6 +179,8 @@ fun buildBenchSnapshot(
             )
         },
         consoleTail = console.takeLast(30),
-        runState = SnapshotRunState(state = runState.name, engine = activeEngine.name)
+        runState = SnapshotRunState(state = runState.name, engine = activeEngine.name),
+        benches = benches,
+        activeBenchId = activeBenchId
     )
 }

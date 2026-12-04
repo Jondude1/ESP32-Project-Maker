@@ -9,5 +9,11 @@ data class EnvironmentState(
     val lightPct: Int = 50,
     val motion: Boolean = false,
     /** Potentiometer position, 0–100. */
-    val potPct: Int = 50
+    val potPct: Int = 50,
+    /** mmWave presence (LD2410C). */
+    val presence: Boolean = false,
+    /** Sound level 0–100 (INMP441). */
+    val soundLevelPct: Int = 20,
+    /** APDS-9960 gesture: none/up/down/left/right/near/far. */
+    val gesture: String = "none"
 )

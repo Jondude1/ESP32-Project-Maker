@@ -1,0 +1,7 @@
+mirror/
+install-data/
+*.log
+*.sh
+fetch*.log
+build.log
+tar.done

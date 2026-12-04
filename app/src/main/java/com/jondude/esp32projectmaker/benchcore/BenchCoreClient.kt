@@ -248,6 +248,10 @@ class BenchCoreClient(
                 BenchBridge.neoPixelWrite(msg.gpio, rgb)
             }
 
+            is ServoPulseEvent -> handleHardwareEvent("servoPulse") {
+                BenchBridge.servoPulse(msg.gpio, msg.pulseUs)
+            }
+
             is DigitalReadRequest -> replyToRequest(msg.id) {
                 ValueResponse.ofInt(msg.id, BenchBridge.pinRead(msg.gpio))
             }
@@ -264,6 +268,15 @@ class BenchCoreClient(
             is DhtReadRequest -> replyToRequest(msg.id) {
                 val pair = BenchBridge.dhtRead(msg.gpio)
                 ValueResponse.ofDht(msg.id, pair[0], pair[1])
+            }
+
+            is PresenceReadRequest -> replyToRequest(msg.id) {
+                val r = BenchBridge.ld2410Read(msg.tx, msg.rx)
+                ValueResponse.ofPresence(msg.id, r[0] > 0.5, r[1])
+            }
+
+            is MicReadRequest -> replyToRequest(msg.id) {
+                ValueResponse.ofInt(msg.id, BenchBridge.micLevel(msg.gpio))
             }
 
             // Client-only messages should not arrive from server; ignore safely.

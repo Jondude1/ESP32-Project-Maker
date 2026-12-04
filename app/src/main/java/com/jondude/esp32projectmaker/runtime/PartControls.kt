@@ -32,6 +32,13 @@ internal fun controlSpecsFor(partId: String): List<PartControl> {
         "hc-sr04" -> listOf(c("distance", "Distance", ControlKind.SLIDER, 2.0, 400.0, "cm", 1.0))
         "ldr" -> listOf(c("light", "Light", ControlKind.SLIDER, 0.0, 100.0, "%", 1.0))
         "pot-10k" -> listOf(c("value", "Position", ControlKind.SLIDER, 0.0, 100.0, "%", 1.0))
+        "ld2410c" -> listOf(
+            c("presence", "Presence", ControlKind.TOGGLE, 0.0, 1.0),
+            c("distance", "Target distance", ControlKind.SLIDER, 2.0, 400.0, "cm", 1.0)
+        )
+        "vl53l5cx" -> listOf(c("distance", "Distance", ControlKind.SLIDER, 2.0, 400.0, "cm", 1.0))
+        "apds9960" -> listOf(c("gesture", "Gesture", ControlKind.VALUE, 0.0, 6.0, "", 1.0))
+        "inmp441" -> listOf(c("sound", "Sound level", ControlKind.SLIDER, 0.0, 100.0, "%", 1.0))
         else -> emptyList()
     }
 }

@@ -1,0 +1,20 @@
+services:
+  arduinobuild:
+    # The image is built by committing an installer container (the
+    # ESP32 core + libraries were installed into it once — Athena's
+    # link stalls on the big CDN downloads a Dockerfile build needs,
+    # and BuildKit RUN steps hang on this host; see PHASE6-REPORT.md).
+    # Rebuild path: arduinobuild/README-DEPLOY.md.
+    image: arduinobuild:1.0.0
+    container_name: arduinobuild
+    restart: unless-stopped
+    ports:
+      - "8653:8653"
+    environment:
+      - ARDUINOBUILD_PORT=8653
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8653/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3

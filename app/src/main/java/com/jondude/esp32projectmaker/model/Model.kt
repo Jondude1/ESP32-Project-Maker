@@ -140,6 +140,37 @@ data class Wire(
     val color: String
 )
 
+/** One board's bench inside a multi-board project. */
+@Serializable
+data class BoardBench(
+    val benchId: String,
+    val name: String,
+    val boardId: String,
+    val boardX: Float = 60f,
+    val boardY: Float = 60f,
+    val parts: List<PlacedPart> = emptyList(),
+    val wires: List<Wire> = emptyList(),
+    val microPythonCode: String = "",
+    val arduinoCode: String = "",
+    val arduinoLibraries: List<String> = emptyList(),
+    val layoutVersion: Int = 0
+)
+
+/** A declared connection between two benches. A null pin means the board itself (its USB / radio). */
+@Serializable
+data class BoardLink(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val fromBenchId: String,
+    val fromPin: PinRef? = null,
+    val toBenchId: String,
+    val toPin: PinRef? = null,
+    val note: String = ""
+)
+
+val LINK_KINDS = listOf("UART", "I2C", "GPIO", "USB", "WIRELESS")
+
 @Serializable
 data class Project(
     val id: String,
@@ -156,7 +187,29 @@ data class Project(
     /** Declared BenchCore library names (one per line in UI). Defaults to empty so older saves still load. */
     val arduinoLibraries: List<String> = emptyList(),
     /** Bump-able layout generation of a shipped bench (0 = saved before the mm-scale rework); lets [migrateShippedLayout] re-lay old saves. */
-    val layoutVersion: Int = 0
+    val layoutVersion: Int = 0,
+    /** Multi-board: independent benches. Empty = single-board project using the legacy fields above. */
+    val benches: List<BoardBench> = emptyList(),
+    /** Multi-board: declared connections between benches (documentation + validation, not simulated). */
+    val links: List<BoardLink> = emptyList(),
+    /** Project view: articulated assembly (joints driven by servo angles). Null = no project view. */
+    val assembly: AssemblySpec? = null,
+    /** Project view: external STL models attached to placed parts. */
+    val modelAttachments: List<ModelAttachment> = emptyList(),
+    /** Phase 6: history of flash packages exported or flashed to real boards. */
+    val flashRecords: List<FlashRecord> = emptyList()
+)
+
+/** One export/flash of a bench to real hardware. [result] is "flashed", "exported", or an error summary. */
+@Serializable
+data class FlashRecord(
+    val benchId: String,
+    val boardMac: String,
+    val packageHash: String,
+    val language: String,
+    val flashedAtEpochMs: Long,
+    val result: String,
+    val bootLog: String = ""
 )
 
 /** The board always uses this instance id in a project. */

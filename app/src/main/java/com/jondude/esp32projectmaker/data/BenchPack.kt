@@ -2,7 +2,12 @@ package com.jondude.esp32projectmaker.data
 
 import com.jondude.esp32projectmaker.domain.resolvePins
 import com.jondude.esp32projectmaker.model.BOARD_INSTANCE
+import com.jondude.esp32projectmaker.model.BoardBench
+import com.jondude.esp32projectmaker.model.PlacedPart
 import com.jondude.esp32projectmaker.model.Project
+import com.jondude.esp32projectmaker.model.Wire
+import com.jondude.esp32projectmaker.model.benchProject
+import com.jondude.esp32projectmaker.model.effectiveBenches
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -11,7 +16,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 
 const val BENCH_PACK_FORMAT = "esp32-project-maker/bench-pack"
-const val BENCH_PACK_VERSION = 1
+const val BENCH_PACK_VERSION = 2
 
 @Serializable
 data class BenchPack(
@@ -86,30 +91,65 @@ fun decodeBenchPack(json: String): Result<Project> {
     val board = ALL_BOARDS.firstOrNull { it.id == project.boardId }
         ?: return fail("This bench pack uses board '${project.boardId}', which isn't available in this version of the app.")
 
-    val seenInstances = HashSet<String>()
-    for (placed in project.parts) {
-        if (placed.instanceId.isBlank() || placed.instanceId == BOARD_INSTANCE) {
-            return fail("This bench pack has an invalid part instance name '${placed.instanceId}'.")
+    validateBoardContents("This bench pack", project.boardId, project.parts, project.wires, project, null)?.let { return fail(it) }
+
+    val seenBenchIds = HashSet<String>()
+    for (b in project.benches) {
+        if (b.benchId.isBlank() || !seenBenchIds.add(b.benchId)) {
+            return fail("This bench pack has two boards with the same id '${b.benchId}'.")
         }
-        if (!seenInstances.add(placed.instanceId)) {
-            return fail("This bench pack has two parts with the same instance name '${placed.instanceId}'.")
-        }
-        if (partById(placed.partId) == null) {
-            return fail("This bench pack uses an unknown part '${placed.partId}' (instance '${placed.instanceId}').")
-        }
+        validateBoardContents("Board '${b.name}' in this bench pack", b.boardId, b.parts, b.wires, project, b)?.let { return fail(it) }
     }
 
-    val resolved = resolvePins(project, board)
-    for (wire in project.wires) {
-        if (wire.from !in resolved) {
-            return fail("Wire '${wire.id}' in this bench pack points to a missing pin '${wire.from}'.")
+    if (project.links.isNotEmpty()) {
+        val resolvedByBench = project.effectiveBenches().associate { b ->
+            b.benchId to resolvePins(project.benchProject(b), boardById(b.boardId))
         }
-        if (wire.to !in resolved) {
-            return fail("Wire '${wire.id}' in this bench pack points to a missing pin '${wire.to}'.")
+        for (link in project.links) {
+            for ((benchId, pin) in listOf(link.fromBenchId to link.fromPin, link.toBenchId to link.toPin)) {
+                val pins = resolvedByBench[benchId]
+                    ?: return fail("Link '${link.name}' in this bench pack points to a missing board '$benchId'.")
+                if (pin != null && pin !in pins) {
+                    return fail("Link '${link.name}' in this bench pack points to a missing pin '$pin' on board '$benchId'.")
+                }
+            }
         }
     }
 
     return Result.success(project)
+}
+
+/** Returns a plain-language problem with one board's parts/wires, or null when they are fine. */
+private fun validateBoardContents(
+    who: String,
+    boardId: String,
+    parts: List<PlacedPart>,
+    wires: List<Wire>,
+    project: Project,
+    bench: BoardBench?
+): String? {
+    // boardById falls back silently to DevKitC — check ALL_BOARDS directly so unknown boards fail cleanly.
+    val board = ALL_BOARDS.firstOrNull { it.id == boardId }
+        ?: return "$who uses board '$boardId', which isn't available in this version of the app."
+    val seenInstances = HashSet<String>()
+    for (placed in parts) {
+        if (placed.instanceId.isBlank() || placed.instanceId == BOARD_INSTANCE) {
+            return "$who has an invalid part instance name '${placed.instanceId}'."
+        }
+        if (!seenInstances.add(placed.instanceId)) {
+            return "$who has two parts with the same instance name '${placed.instanceId}'."
+        }
+        if (partById(placed.partId) == null) {
+            return "$who uses an unknown part '${placed.partId}' (instance '${placed.instanceId}')."
+        }
+    }
+    val flat = if (bench != null) project.benchProject(bench) else project
+    val resolved = resolvePins(flat, board)
+    for (wire in wires) {
+        if (wire.from !in resolved) return "Wire '${wire.id}' in ${who.replaceFirstChar { it.lowercase() }} points to a missing pin '${wire.from}'."
+        if (wire.to !in resolved) return "Wire '${wire.id}' in ${who.replaceFirstChar { it.lowercase() }} points to a missing pin '${wire.to}'."
+    }
+    return null
 }
 
 private fun fail(message: String): Result<Project> =

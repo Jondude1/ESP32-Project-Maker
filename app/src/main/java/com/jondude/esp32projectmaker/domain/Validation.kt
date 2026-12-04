@@ -7,6 +7,8 @@ import com.jondude.esp32projectmaker.model.Caps
 import com.jondude.esp32projectmaker.model.PinRef
 import com.jondude.esp32projectmaker.model.PinRole
 import com.jondude.esp32projectmaker.model.Project
+import com.jondude.esp32projectmaker.model.benchProject
+import com.jondude.esp32projectmaker.model.effectiveBenches
 import kotlin.math.abs
 
 enum class Severity { ERROR, WARNING, INFO, HINT }
@@ -16,7 +18,8 @@ data class Finding(
     val rule: String,
     val message: String,
     val fix: String? = null,
-    val pins: List<PinRef> = emptyList()
+    val pins: List<PinRef> = emptyList(),
+    val benchId: String? = null
 )
 
 /**
@@ -24,6 +27,8 @@ data class Finding(
  * no Compose — so the whole rule list is unit-tested on the JVM.
  */
 object Validator {
+    /** Metal-gear servos whose stall current far exceeds anything a board's power pins can give. */
+    private val STRICT_SERVOS = setOf("servo-mg996r", "servo-mg90s")
 
     fun validate(project: Project): List<Finding> {
         val board = boardById(project.boardId)
@@ -203,13 +208,43 @@ object Validator {
                     val pi = pins[it]
                     pi != null && pi.isBoard && pi.role == PinRole.POWER_OUT && abs(pi.volts - 3.3) < 0.2
                 }
-                if (onBoard33) {
+                if (onBoard33 && def.id !in STRICT_SERVOS) {
                     findings += Finding(
                         Severity.WARNING, "motor-on-3v3",
                         "${def.name} is powered from the board's 3.3 V rail. Servos and motors surge — the regulator will sag and reset the chip (the classic 'servo makes it reboot' bug).",
                         fix = "Power it from 5 V (MB102 or a separate supply), keep grounds common, and add a 100 µF+ capacitor across its supply.",
                         pins = listOfNotNull(vccRef)
                     )
+                }
+            }
+
+            // Servos (parts named servo-*): never from the board's power pins (MG996R/MG90S), and a PCA9685 V+ rail needs a real supply.
+            if (def.servoOrMotor && def.id.startsWith("servo-")) {
+                val vccRef = def.pins.firstOrNull { it.id == "VCC" }?.let { PinRef(placed.instanceId, it.id) }
+                val net = vccRef?.let { nets.netOf(it) }.orEmpty()
+                if (def.id in STRICT_SERVOS && net.any { pins[it]?.let { p -> p.isBoard && (p.role == PinRole.POWER_OUT || p.role == PinRole.POWER_IN) } == true }) {
+                    findings += Finding(
+                        Severity.ERROR, "servo-power-board",
+                        "${def.name} is powered from the board. Its 5 V pin is the regulator/USB path — a metal-gear servo draws far more than that (an MG996R stalls at ~2.5 A) and will brown out or damage the board.",
+                        fix = "Power the servo from the PCA9685 V+ rail or a bench PSU (e.g. 5 V 5 A), and join the supply's ground to the board's GND.",
+                        pins = listOfNotNull(vccRef)
+                    )
+                }
+                val pcaOut = net.firstOrNull { pins[it]?.partId == "pca9685" && it.pinId == "VPWR" }
+                if (pcaOut != null) {
+                    val vplus = nets.netOf(PinRef(pcaOut.instanceId, "VPLUS")).orEmpty()
+                    val fed = vplus.any {
+                        val p = pins[it]
+                        p != null && p.role == PinRole.POWER_OUT && !p.isBoard && !(p.partId == "pca9685" && it.pinId == "VPWR")
+                    }
+                    if (!fed) {
+                        findings += Finding(
+                            Severity.ERROR, "servo-power-unfed",
+                            "${def.name} takes its power from a PCA9685 V+ out pin, but that PCA9685's V+ rail isn't fed by a real supply — nothing (or only the board) powers it.",
+                            fix = "Wire the PCA9685 V+ to a bench PSU (psu-5v5a), MB102 rail or regulator output, and join its ground to the board's GND.",
+                            pins = listOfNotNull(vccRef, PinRef(pcaOut.instanceId, "VPLUS"))
+                        )
+                    }
                 }
             }
 
@@ -321,4 +356,34 @@ object Validator {
 
     private fun fmt(v: Double): String =
         if (v == v.toLong().toDouble()) v.toLong().toString() else v.toString()
+}
+
+/** Validates every bench of [project] plus the links between them. */
+fun Validator.validateProject(project: Project): List<Finding> {
+    val benches = project.effectiveBenches()
+    val multi = benches.size >= 2
+    val out = mutableListOf<Finding>()
+    for (bench in benches) {
+        for (f in validate(project.benchProject(bench))) {
+            out += f.copy(benchId = bench.benchId, message = if (multi) "[${bench.name}] ${f.message}" else f.message)
+        }
+    }
+    benches.groupBy { it.benchId }.filter { it.value.size > 1 }.keys.forEach { id ->
+        out += Finding(Severity.ERROR, "link-duplicate", "Two boards share the id '$id'.", fix = "Rename or remove one of them.", benchId = id)
+    }
+    val resolved = benches.distinctBy { it.benchId }.associate { b ->
+        b.benchId to resolvePins(project.benchProject(b), boardById(b.boardId))
+    }
+    for (link in project.links) {
+        fun check(benchId: String, pin: PinRef?): String? {
+            val pins = resolved[benchId] ?: return "board '$benchId' doesn't exist"
+            if (pin != null && pin !in pins) return "pin $pin isn't on board '$benchId'"
+            return null
+        }
+        val problem = check(link.fromBenchId, link.fromPin) ?: check(link.toBenchId, link.toPin)
+        if (problem != null) {
+            out += Finding(Severity.ERROR, "link-broken", "Link '${link.name}' is broken: $problem.", fix = "Edit the link or remove it.")
+        }
+    }
+    return out.sortedWith(compareBy({ it.severity.ordinal }, { it.rule }))
 }

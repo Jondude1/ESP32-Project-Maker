@@ -90,6 +90,24 @@ sealed interface LessonStep {
         override fun agentActions(project: Project): List<ToolCall> = emptyList()
     }
 
+    /**
+     * Points at the first placed instance of [partId] on the bench (highlighted while the step is current) and
+     * explains it in [text]. Advances on "Next", like [Say]. Optional [say] is a short spoken-style aside.
+     */
+    data class HighlightPart(
+        override val id: String,
+        override val title: String,
+        val partId: String,
+        val text: String,
+        val say: String? = null
+    ) : LessonStep {
+        override val instruction: String get() = text
+        override fun verify(project: Project): Boolean = false  // advances on Next, like Say
+        override fun agentActions(project: Project): List<ToolCall> = emptyList()
+        fun targetInstance(project: Project): String? =
+            project.parts.firstOrNull { it.partId == partId }?.instanceId
+    }
+
     /** Place a part of catalogue type [partId] on the bench. */
     data class PlacePart(
         override val id: String,
@@ -231,7 +249,9 @@ data class Lesson(
     val title: String,
     val summary: String,
     val requiredBoardId: String,
-    val steps: List<LessonStep>
+    val steps: List<LessonStep>,
+    /** Set for lessons that need a specific shipped project (not a fresh blank bench), e.g. "fletcher-arm". */
+    val requiredProjectId: String? = null
 )
 
 /** Immutable snapshot of [TeachEngine] state exposed to Compose UI via `StateFlow`. */
@@ -303,7 +323,7 @@ class TeachEngine(val lesson: Lesson) {
         var changed = false
         while (!finished) {
             val step = currentStep ?: break
-            if (step is LessonStep.Say) break
+            if (step is LessonStep.Say || step is LessonStep.HighlightPart) break
             if (!isCurrentStepVerified(project, runState, activeEngine)) break
             advanceOne()
             changed = true
@@ -351,7 +371,7 @@ class TeachEngine(val lesson: Lesson) {
         activeEngine: RunEngine = RunEngine.MICROPYTHON
     ): Boolean {
         val step = currentStep ?: return false
-        val allowed = step is LessonStep.Say ||
+        val allowed = step is LessonStep.Say || step is LessonStep.HighlightPart ||
             (project != null && isCurrentStepVerified(project, runState, activeEngine))
         if (!allowed) return false
         advanceOne()
@@ -375,8 +395,8 @@ class TeachEngine(val lesson: Lesson) {
             currentStep = step,
             finished = finished,
             progressLabel = progressLabel,
-            canTapNext = step is LessonStep.Say || verified,
-            canDoForMe = step != null && step !is LessonStep.Say && !finished,
+            canTapNext = step is LessonStep.Say || step is LessonStep.HighlightPart || verified,
+            canDoForMe = step != null && step !is LessonStep.Say && step !is LessonStep.HighlightPart && !finished,
             lastExplainAfter = lastExplainAfter
         )
     }

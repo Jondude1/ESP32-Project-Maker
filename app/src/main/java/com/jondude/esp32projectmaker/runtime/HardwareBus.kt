@@ -10,8 +10,11 @@ import com.jondude.esp32projectmaker.model.BoardPinDef
 import com.jondude.esp32projectmaker.model.PinRef
 import com.jondude.esp32projectmaker.model.PinRole
 import com.jondude.esp32projectmaker.model.Project
+import com.jondude.esp32projectmaker.runtime.devices.Apds9960Device
 import com.jondude.esp32projectmaker.runtime.devices.Bme280Device
 import com.jondude.esp32projectmaker.runtime.devices.CameraDevice
+import com.jondude.esp32projectmaker.runtime.devices.Pca9685Device
+import com.jondude.esp32projectmaker.runtime.devices.Vl53l5cxDevice
 import com.jondude.esp32projectmaker.runtime.devices.St7735Device
 import com.jondude.esp32projectmaker.runtime.devices.Ssd1306Device
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,6 +74,14 @@ class HardwareBus(val project: Project, val board: BoardDef = boardById(project.
 
     private val oleds = HashMap<String, Ssd1306Device>()
     private val bmes = HashMap<String, Bme280Device>()
+    private val pcas = HashMap<String, Pca9685Device>()
+    private val vl53s = HashMap<String, Vl53l5cxDevice>()
+    private val apdss = HashMap<String, Apds9960Device>()
+    private val servoPulses = HashMap<Int, Int>()
+    private val servoParts = setOf("servo-sg90", "servo-mg996r", "servo-mg90s")
+    private val _servoAngles = MutableStateFlow<Map<String, Double>>(emptyMap())
+    /** Servo instanceId → current angle in degrees (0..180), republished on every mutation; absent = no signal. */
+    val servoAngles: StateFlow<Map<String, Double>> = _servoAngles.asStateFlow()
     private val _oledFrames = MutableStateFlow<Map<String, BooleanArray>>(emptyMap())
     /** instanceId → 128×64 row-major pixels, republished after every I2C write. */
     val oledFrames: StateFlow<Map<String, BooleanArray>> = _oledFrames.asStateFlow()
@@ -104,6 +115,9 @@ class HardwareBus(val project: Project, val board: BoardDef = boardById(project.
             "bme280" -> bmes[p.instanceId] = Bme280Device { environment.value }
             "tft-st7735", "touch-display" -> tfts[p.instanceId] = St7735Device()
             "camera-ov2640-spi" -> cameras[p.instanceId] = CameraDevice { environment.value.lightPct }
+            "pca9685" -> pcas[p.instanceId] = Pca9685Device()
+            "vl53l5cx" -> vl53s[p.instanceId] = Vl53l5cxDevice { environment.value }
+            "apds9960" -> apdss[p.instanceId] = Apds9960Device { environment.value }
         }
         synchronized(lock) { rebuildNets(); refresh() }
         _oledFrames.value = oleds.mapValues { it.value.pixels() }
@@ -157,6 +171,7 @@ class HardwareBus(val project: Project, val board: BoardDef = boardById(project.
         }
         return when (info.partId to ref.pinId) {
             "pir-hcsr501" to "OUT" -> if (environment.value.motion) 3.3 else 0.0
+            "ld2410c" to "OUT" -> if (environment.value.presence) 3.3 else 0.0
             "hc-sr04" to "ECHO" -> if (System.nanoTime() < (echoUntilNanos[ref.instanceId] ?: 0L)) 3.3 else 0.0
             else -> null
         }
@@ -204,6 +219,7 @@ class HardwareBus(val project: Project, val board: BoardDef = boardById(project.
         // Like MicroPython, writing a level to a pin in input mode just stores it (no pin drive).
         st.level = high
         st.pwmDuty = -1
+        servoPulses.remove(gpio)
         afterMutation()
     }
 
@@ -248,18 +264,63 @@ class HardwareBus(val project: Project, val board: BoardDef = boardById(project.
         st.mode = GpioMode.OUT
         st.pwmFreq = freqHz
         st.pwmDuty = duty0to1023.coerceIn(0, 1023)
+        servoPulses.remove(gpio)
         afterMutation()
     }
 
     fun stopPwm(gpio: Int) = synchronized(lock) {
         boardPin(gpio)
         state(gpio).pwmDuty = -1
+        servoPulses.remove(gpio)
         afterMutation()
     }
 
     /** -1 when PWM is not running on the pin. */
     fun pwmDuty(gpio: Int): Int = synchronized(lock) { state(gpio).pwmDuty }
     fun pwmFreq(gpio: Int): Int = synchronized(lock) { state(gpio).pwmFreq }
+
+    /**
+     * Explicit servo pulse width on a GPIO (BenchCore's `servoPulse` event — the sketch's servo library speaks in µs,
+     * not PWM duty). Overrides PWM-derived pulse until the next PWM/digital write to that GPIO.
+     */
+    fun setServoPulse(gpio: Int, pulseUs: Int) = synchronized(lock) {
+        boardPin(gpio)
+        servoPulses[gpio] = pulseUs
+        afterMutation()
+    }
+
+    /**
+     * Pulse width (µs) commanding servo [instanceId]: from the PCA9685 channel on its SIG net, else from the board
+     * GPIO on that net (explicit [setServoPulse] first, else `duty/1023 × period` of active PWM), else null.
+     */
+    fun servoPulseUs(instanceId: String): Double? = synchronized(lock) { servoPulseLocked(instanceId) }
+
+    private fun servoPulseLocked(instanceId: String): Double? {
+        if (partOf[instanceId] !in servoParts) return null
+        val net = netFor(PinRef(instanceId, "SIG"))
+        for (r in net) {
+            if (partOf[r.instanceId] != "pca9685" || !r.pinId.startsWith("CH")) continue
+            val ch = r.pinId.removePrefix("CH").toIntOrNull() ?: continue
+            pcas[r.instanceId]?.pulseUs(ch)?.let { return it }
+            continue // PCA channel emits no pulse: no signal from this source, let the GPIO fallback run
+        }
+        for (r in net) {
+            val gpio = pins[r]?.takeIf { it.isBoard }?.boardPin?.gpio ?: continue
+            servoPulses[gpio]?.let { return it.toDouble() }
+            val st = gpios[gpio] ?: continue
+            if (st.pwmDuty >= 0 && st.pwmFreq > 0) return st.pwmDuty / 1023.0 * (1_000_000.0 / st.pwmFreq)
+        }
+        return null
+    }
+
+    /** Servo angle: 500 µs → 0°, 2500 µs → 180°, clamped. */
+    fun servoAngleDeg(instanceId: String): Double? = synchronized(lock) { servoAngleLocked(instanceId) }
+
+    private fun servoAngleLocked(instanceId: String): Double? =
+        servoPulseLocked(instanceId)?.let { ((it - 500.0) / 2000.0 * 180.0).coerceIn(0.0, 180.0) }
+
+    /** PCA9685 channel [channel] pulse width in µs, or null if [instanceId] is not a placed PCA9685 or the channel emits no pulse. */
+    fun pcaChannelPulseUs(instanceId: String, channel: Int): Double? = pcas[instanceId]?.pulseUs(channel)
 
     // ------------------------------------------------------------------ UI-facing inputs
     fun setButtonPressed(instanceId: String, isPressed: Boolean) = synchronized(lock) {
@@ -297,6 +358,9 @@ class HardwareBus(val project: Project, val board: BoardDef = boardById(project.
             lit[inst] = cathodeGround && anodes.any { (voltageOf(netFor(PinRef(inst, it))) ?: 0.0) > 1.65 }
         }
         if (lit != _ledLit.value) _ledLit.value = lit
+        val angles = HashMap<String, Double>()
+        for ((inst, partId) in partOf) if (partId in servoParts) servoAngleLocked(inst)?.let { angles[inst] = it }
+        if (angles != _servoAngles.value) _servoAngles.value = angles
     }
 
     // ------------------------------------------------------------------ part controls
@@ -321,6 +385,9 @@ class HardwareBus(val project: Project, val board: BoardDef = boardById(project.
             "distance" -> updateEnvironment { it.copy(distanceCm = Math.round(v).toDouble()) }
             "light" -> updateEnvironment { it.copy(lightPct = Math.round(v).toInt()) }
             "value" -> updateEnvironment { it.copy(potPct = Math.round(v).toInt()) }
+            "presence" -> updateEnvironment { it.copy(presence = v > 0.5) }
+            "sound" -> updateEnvironment { it.copy(soundLevelPct = Math.round(v).toInt()) }
+            "gesture" -> updateEnvironment { it.copy(gesture = Apds9960Device.GESTURES[Math.round(v).toInt().coerceIn(0, 6)]) }
         }
     }
 
@@ -335,6 +402,9 @@ class HardwareBus(val project: Project, val board: BoardDef = boardById(project.
             "distance" -> env.distanceCm
             "light" -> env.lightPct.toDouble()
             "value" -> env.potPct.toDouble()
+            "presence" -> if (env.presence) 1.0 else 0.0
+            "sound" -> env.soundLevelPct.toDouble()
+            "gesture" -> Apds9960Device.gestureCode(env.gesture).toDouble()
             else -> throw IllegalArgumentException("no control '$name' on part '$instanceId'")
         }
     }
@@ -350,8 +420,9 @@ class HardwareBus(val project: Project, val board: BoardDef = boardById(project.
     private fun i2cDevices(): Map<Int, String> {
         val out = LinkedHashMap<Int, String>()
         for ((inst, partId) in partOf) {
-            val addr = partById(partId)?.i2cAddress ?: continue
-            if ((partId == "oled-ssd1306" || partId == "bme280" || partId == "camera-ov2640-spi") && powered(inst)) out.putIfAbsent(addr, inst)
+            val def = partById(partId) ?: continue
+            val addr = def.i2cAddress ?: continue
+            if (def.pins.none { it.id == "VCC" } || powered(inst)) out.putIfAbsent(addr, inst)
         }
         return out
     }
@@ -366,12 +437,17 @@ class HardwareBus(val project: Project, val board: BoardDef = boardById(project.
         oleds[inst]?.write(bytes)
         bmes[inst]?.write(bytes)
         cameras[inst]?.i2cWrite(bytes)
+        pcas[inst]?.write(bytes)
+        vl53s[inst]?.write(bytes)
+        apdss[inst]?.write(bytes)
+        if (pcas.containsKey(inst)) afterMutation()
         if (oleds.containsKey(inst)) _oledFrames.value = oleds.mapValues { it.value.pixels() }
     }
 
     fun i2cRead(addr: Int, n: Int): ByteArray = synchronized(lock) {
         val inst = i2cTarget(addr)
-        bmes[inst]?.read(n) ?: cameras[inst]?.i2cRead(n) ?: ByteArray(n) // SSD1306 returns status bytes (0)
+        bmes[inst]?.read(n) ?: cameras[inst]?.i2cRead(n) ?: pcas[inst]?.read(n)
+            ?: vl53s[inst]?.read(n) ?: apdss[inst]?.read(n) ?: ByteArray(n) // SSD1306 returns status bytes (0)
     }
 
     fun i2cWriteRead(addr: Int, out: ByteArray, n: Int): ByteArray = synchronized(lock) {
@@ -510,6 +586,29 @@ class HardwareBus(val project: Project, val board: BoardDef = boardById(project.
         }
         if (!ok) throw NoDeviceException("no HC-SR04 wired to GPIO$trigGpio/GPIO$echoGpio")
         environment.value.distanceCm
+    }
+
+    /**
+     * (present, distanceCm) of the LD2410C whose TX is wired to the board pin of [rxGpio] and whose RX is wired to
+     * the board pin of [txGpio] (the board's TX talks to the sensor's RX). The distance is the World's shared cm value.
+     */
+    fun ld2410Read(txGpio: Int, rxGpio: Int): Pair<Boolean, Double> = synchronized(lock) {
+        val boardTx = netFor(PinRef(BOARD_INSTANCE, boardPin(txGpio).id))
+        val boardRx = netFor(PinRef(BOARD_INSTANCE, boardPin(rxGpio).id))
+        val ok = project.parts.any {
+            it.partId == "ld2410c" && PinRef(it.instanceId, "TX") in boardRx && PinRef(it.instanceId, "RX") in boardTx
+        }
+        if (!ok) throw NoDeviceException("no LD2410C wired to GPIO$txGpio/GPIO$rxGpio")
+        val env = environment.value
+        env.presence to env.distanceCm
+    }
+
+    /** Sound level 0..100 of the INMP441 whose SD pin shares a net with [sdGpio]. */
+    fun micLevel(sdGpio: Int): Int = synchronized(lock) {
+        val net = netFor(PinRef(BOARD_INSTANCE, boardPin(sdGpio).id))
+        if (net.none { it.pinId == "SD" && partOf[it.instanceId] == "inmp441" })
+            throw NoDeviceException("no INMP441 microphone on GPIO$sdGpio")
+        environment.value.soundLevelPct
     }
 
     // ------------------------------------------------------------------ time / stop

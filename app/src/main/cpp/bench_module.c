@@ -196,6 +196,16 @@ static mp_obj_t b_sonarCm(mp_obj_t trig, mp_obj_t echo) {
     return mp_obj_new_float(r);
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(b_sonarCm_o, b_sonarCm);
+static mp_obj_t b_ld2410Read(mp_obj_t tx, mp_obj_t rx) {
+    jdoubleArray a = (jdoubleArray)(*g_env)->CallStaticObjectMethod(g_env, g_bridge, mid("ld2410Read", "(II)[D"), mp_obj_get_int(tx), mp_obj_get_int(rx)); check_java();
+    jdouble e[2];
+    (*g_env)->GetDoubleArrayRegion(g_env, a, 0, 2, e);
+    mp_obj_t t[2] = { mp_obj_new_float(e[0]), mp_obj_new_float(e[1]) };
+    return mp_obj_new_tuple(2, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(b_ld2410Read_o, b_ld2410Read);
+static mp_obj_t b_micLevel(mp_obj_t p) { return mp_obj_new_int(CALL_INT("micLevel", "(I)I", mp_obj_get_int(p))); }
+static MP_DEFINE_CONST_FUN_OBJ_1(b_micLevel_o, b_micLevel);
 
 // ---- console ----
 // JNI's NewStringUTF wants *modified* UTF-8 (CheckJNI aborts on anything else): keep valid 1-3 byte
@@ -272,6 +282,8 @@ static const mp_rom_map_elem_t bench_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_touchRead), MP_ROM_PTR(&b_touchRead_o) },
     { MP_ROM_QSTR(MP_QSTR_dhtRead), MP_ROM_PTR(&b_dhtRead_o) },
     { MP_ROM_QSTR(MP_QSTR_sonarCm), MP_ROM_PTR(&b_sonarCm_o) },
+    { MP_ROM_QSTR(MP_QSTR_ld2410Read), MP_ROM_PTR(&b_ld2410Read_o) },
+    { MP_ROM_QSTR(MP_QSTR_micLevel), MP_ROM_PTR(&b_micLevel_o) },
     { MP_ROM_QSTR(MP_QSTR_printLine), MP_ROM_PTR(&b_printLine_o) },
 };
 static MP_DEFINE_CONST_DICT(bench_globals, bench_globals_table);

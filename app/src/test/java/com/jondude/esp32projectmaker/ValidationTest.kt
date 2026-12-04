@@ -20,7 +20,12 @@ class ValidationTest {
     private fun gpio(n: Int) = PinRef(BOARD_INSTANCE, "GPIO$n")
     private fun boardPin(role: PinRole): PinRef {
         val board = boardById("esp32-devkitc-v4")
-        return PinRef(BOARD_INSTANCE, board.pins.first { it.role == role }.id)
+        // POWER_OUT now matches both the 3V3 and the 5V rail (the board's
+        // 5V pin supplies the USB rail in the sim's model, Phase 6 C2).
+        // These tests exercise the 3.3 V rail, so select it by label.
+        val pin = if (role == PinRole.POWER_OUT) board.pins.first { it.label == "3V3" }
+                  else board.pins.first { it.role == role }
+        return PinRef(BOARD_INSTANCE, pin.id)
     }
     private fun pp(instance: String, pin: String) = PinRef(instance, pin)
     private fun part(instance: String, partId: String) = PlacedPart(instance, partId, 400f, 100f)

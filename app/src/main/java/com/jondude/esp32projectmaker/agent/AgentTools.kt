@@ -94,7 +94,8 @@ class AgentTools(private val controller: BenchController) {
         val wireWord = if (snap.wires.size == 1) "wire" else "wires"
         return ToolOutcome(
             ok = true,
-            announcement = "Read bench '${snap.name}' (${snap.boardName}, ${snap.parts.size} $partWord, ${snap.wires.size} $wireWord)",
+            announcement = "Read bench '${snap.name}' (${snap.boardName}, ${snap.parts.size} $partWord, ${snap.wires.size} $wireWord)" +
+                if (snap.benches.size >= 2) "; ${snap.benches.size} boards in the project, active: ${snap.benches.firstOrNull { it.benchId == snap.activeBenchId }?.name ?: snap.activeBenchId}" else "",
             data = data
         )
     }
@@ -133,7 +134,11 @@ class AgentTools(private val controller: BenchController) {
             val partWord = if (snap.parts.size == 1) "part" else "parts"
             "${snap.parts.size} $partWord on the bench: $summary"
         }
-        return ToolOutcome(true, announcement, data)
+        val multiNote = if (snap.benches.size >= 2) {
+            val active = snap.benches.firstOrNull { it.benchId == snap.activeBenchId }?.name ?: snap.activeBenchId
+            " (on the active board ($active); the project has ${snap.benches.size} boards)"
+        } else ""
+        return ToolOutcome(true, announcement + multiNote, data)
     }
 
     private fun readCode(args: JsonObject): ToolOutcome {

@@ -175,4 +175,82 @@ class NativeRunnerHostTest {
         assertTrue(con.toString(), con.contains("0x2642 22000"))
         assertEquals(listOf(0x0A141E, 0, 0, 0x010203), bus.neoPixelColors.value["strip"])
     }
+
+    private fun p6Project(parts: Map<String, String>, wires: List<Pair<String, String>>): com.jondude.esp32projectmaker.model.Project {
+        fun ref(x: String) = x.split(".").let {
+            com.jondude.esp32projectmaker.model.PinRef(if (it[0] == "board") com.jondude.esp32projectmaker.model.BOARD_INSTANCE else it[0], it[1])
+        }
+        return com.jondude.esp32projectmaker.model.Project(
+            id = "p6", name = "p6", boardId = "esp32s3-devkitc-1",
+            parts = parts.map { (i, p) -> com.jondude.esp32projectmaker.model.PlacedPart(i, p, 0f, 0f) },
+            wires = wires.mapIndexed { k, (a, b) -> com.jondude.esp32projectmaker.model.Wire("w$k", ref(a), ref(b), "#FDD835") }
+        )
+    }
+
+    @Test fun `pca9685 shim drives an MG996R to 90 degrees through real MicroPython`() {
+        assumeTrue("host lib not built", loaded)
+        val project = p6Project(
+            mapOf("pca1" to "pca9685", "srv1" to "servo-mg996r"),
+            listOf(
+                "board.3V3@L0" to "pca1.VCC", "board.GND@L19" to "pca1.GND",
+                "board.GPIO8" to "pca1.SDA", "board.GPIO9" to "pca1.SCL",
+                "srv1.SIG" to "pca1.CH0", "srv1.VCC" to "pca1.VPWR", "srv1.GND" to "board.GND@L19"
+            )
+        )
+        val (st, con, bus) = runScript(
+            "import pca9685\nfrom machine import Pin, I2C\n" +
+            "pca = pca9685.PCA9685(I2C(0, scl=Pin(9), sda=Pin(8)))\n" +
+            "s = pca9685.Servo(pca, 0)\n" +
+            "s.angle(90)\nprint('freq', pca.freq())\n",
+            project = project)
+        assertEquals(con.toString(), RunState.FINISHED, st)
+        assertTrue(con.toString(), con.contains("freq 50"))
+        assertEquals(90.0, bus.servoAngleDeg("srv1")!!, 3.0)
+        val (st2, _, bus2) = runScript(
+            "import pca9685\nfrom machine import Pin, I2C\n" +
+            "s = pca9685.Servo(pca9685.PCA9685(I2C(0, scl=Pin(9), sda=Pin(8))), 0)\n" +
+            "s.angle(0)\ns.angle(180)\n",
+            project = project)
+        assertEquals(RunState.FINISHED, st2)
+        assertEquals(180.0, bus2.servoAngleDeg("srv1")!!, 3.0)
+    }
+
+    @Test fun `ld2410c, inmp441, vl53, apds and gpio servo shims run on real MicroPython`() {
+        assumeTrue("host lib not built", loaded)
+        val project = p6Project(
+            mapOf("ld1" to "ld2410c", "mic1" to "inmp441", "tof1" to "vl53l5cx", "g1" to "apds9960", "srv1" to "servo-mg90s"),
+            listOf(
+                "ld1.TX" to "board.GPIO18", "ld1.RX" to "board.GPIO17", "mic1.SD" to "board.GPIO16",
+                "board.3V3@L0" to "tof1.VCC", "board.GND@L19" to "tof1.GND", "board.GPIO8" to "tof1.SDA", "board.GPIO9" to "tof1.SCL",
+                "board.3V3@L0" to "g1.VCC", "board.GND@L19" to "g1.GND", "board.GPIO8" to "g1.SDA", "board.GPIO9" to "g1.SCL",
+                "srv1.SIG" to "board.GPIO13"
+            )
+        )
+        val bus = HardwareBus(project)
+        bus.setControl("ld1", "presence", 1.0)
+        bus.setControl("ld1", "distance", 120.0)
+        bus.setControl("mic1", "sound", 70.0)
+        bus.setControl("g1", "gesture", 5.0)
+        BenchBridge.bus = bus
+        val r = NativeRunner(::shims)
+        r.start(
+            "import ld2410c, inmp441, vl53l5cx, apds9960, servo\nfrom machine import Pin, I2C\n" +
+            "ld = ld2410c.LD2410C(17, 18)\nprint('ld', ld.presence(), ld.distance_cm())\n" +
+            "print('mic', inmp441.Mic(16).level())\n" +
+            "i2c = I2C(0, scl=Pin(9), sda=Pin(8))\n" +
+            "print('tof', vl53l5cx.VL53L5CX(i2c).distance_cm(), len(vl53l5cx.VL53L5CX(i2c).zones_mm()))\n" +
+            "a = apds9960.APDS9960(i2c)\nprint('apds', a.gesture(), a.proximity() > 200)\n" +
+            "servo.Servo(Pin(13)).angle(90)\n"
+        )
+        val end = System.currentTimeMillis() + 15000
+        while (r.state.value == RunState.RUNNING && System.currentTimeMillis() < end) Thread.sleep(20)
+        val con = r.console.value
+        BenchBridge.bus = null
+        assertEquals(con.toString(), RunState.FINISHED, r.state.value)
+        assertTrue(con.toString(), con.contains("ld True 120.0"))
+        assertTrue(con.toString(), con.contains("mic 70"))
+        assertTrue(con.toString(), con.contains("tof 120.0 64"))
+        assertTrue(con.toString(), con.contains("apds near True"))
+        assertEquals(90.0, bus.servoAngleDeg("srv1")!!, 3.0)
+    }
 }

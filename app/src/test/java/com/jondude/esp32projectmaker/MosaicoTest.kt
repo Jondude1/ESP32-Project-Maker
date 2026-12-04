@@ -1,6 +1,7 @@
 package com.jondude.esp32projectmaker
 
 import com.jondude.esp32projectmaker.data.DemoProject
+import com.jondude.esp32projectmaker.data.FletcherProject
 import com.jondude.esp32projectmaker.data.MosaicoProject
 import com.jondude.esp32projectmaker.data.boardById
 import com.jondude.esp32projectmaker.data.firstBootProjects
@@ -56,7 +57,7 @@ class MosaicoTest {
         assertEquals("esp32s3-devkitc-1", m.boardId)
         assertTrue(m.microPythonCode.contains("import neopixel") && m.microPythonCode.contains("st7735"))
         val first = firstBootProjects()
-        assertEquals(listOf(MosaicoProject.ID, DemoProject.create().id), first.map { it.id })
+        assertEquals(listOf(MosaicoProject.ID, DemoProject.create().id, FletcherProject.ID), first.map { it.id })
     }
 
     @Test fun `neopixel write on GPIO48 reaches the strip colours`() {

@@ -13,6 +13,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -110,6 +112,77 @@ fun roleColor(role: PinRole): Color = when (role) {
 
 @Composable
 fun Workbench(vm: AppViewModel, modifier: Modifier = Modifier) {
+    val full by vm.fullProject.collectAsState()
+    // Per-session only: not persisted.
+    var projectView by remember { mutableStateOf(false) }
+    val hasAssembly = full.assembly != null
+    val colors = MaterialTheme.colorScheme
+    Column(modifier = modifier) {
+        BoardSwitcher(vm)
+        if (hasAssembly) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surface)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .background(colors.surfaceVariant, RoundedCornerShape(9.dp))
+                        .border(1.dp, colors.outline, RoundedCornerShape(9.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    val benchBg by animateColorAsState(
+                        targetValue = if (!projectView) colors.primary else Color.Transparent,
+                        animationSpec = tween(160),
+                        label = "benchModeBg"
+                    )
+                    val projectBg by animateColorAsState(
+                        targetValue = if (projectView) colors.primary else Color.Transparent,
+                        animationSpec = tween(160),
+                        label = "projectModeBg"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(benchBg)
+                            .clickable { projectView = false }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            "Bench",
+                            fontSize = 12.sp,
+                            fontWeight = if (!projectView) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (!projectView) colors.onPrimary else colors.onSurfaceVariant
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(projectBg)
+                            .clickable { projectView = true }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            "Project view",
+                            fontSize = 12.sp,
+                            fontWeight = if (projectView) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (projectView) colors.onPrimary else colors.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+        if (hasAssembly && projectView) ProjectView(vm, Modifier.weight(1f).fillMaxWidth())
+        else WorkbenchCanvas(vm, Modifier.weight(1f).fillMaxWidth())
+    }
+}
+
+@Composable
+private fun WorkbenchCanvas(vm: AppViewModel, modifier: Modifier = Modifier) {
     val project by vm.project.collectAsState()
     val selectedPin by vm.selectedPin.collectAsState()
     val selectedWireId by vm.selectedWireId.collectAsState()

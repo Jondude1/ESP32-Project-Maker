@@ -129,14 +129,51 @@ app/build.gradle.kts (version bump only).
     AppViewModel.kt, Geometry.kt: byte-identical to v0.4.0 (Geometry.kt
     verified explicitly; wireControl/bezierPoint/nearestWire in
     Workbench.kt verified byte-identical after Brief B).
-- (in progress) F. v0.5.0 delivery: commit/push/tag, CI release,
-  remote-tree verify.
+- (done) F. v0.5.0 delivery (coordinator-owned, as required):
+  - Local commit 6f30ca7 on top of origin/main 6a142c2 (exactly the 14
+    intended files; pre-existing mode-only noise on 5 unrelated files was
+    unstaged and excluded), pushed via gh_push_tree.py -> remote commit
+    4a7d4cd5c6f74abe87c497a628193589f97c5a4c on main.
+  - Tag v0.5.0 -> 4a7d4cd5 (GitHub refs API, 201).
+  - CI: Actions run 47233197921 (Release, tag v0.5.0) completed/success.
+  - Release: https://github.com/Jondude1/ESP32-Project-Maker/releases/tag/v0.5.0
+    — asset ESP32ProjectMaker-v0.5.0.apk (18,562,701 bytes, uploaded);
+    releases/latest returns v0.5.0, so the in-app updater will offer it.
+  - Remote-tree comparison: remote recursive tree of 4a7d4cd5 vs local
+    HEAD tree — 368/368 blobs identical, 0 missing, 0 extra, 0 differing.
+  - Note: the pushed copy of this report carries checkpoint F as it stood
+    pre-delivery; this workspace copy is the filled-in one (same pattern
+    as the PHASE2/3/4 reports).
 
 ## Before / after notes
 - Before: flat single-colour rounded rectangles for every part (category
   colour + one crude accent shape), flat coloured board slabs with a title,
   thin straight-ish wires on a dark blue-grey (#37474F) bench, dark panels.
-- After: (filled in as slices land)
+- After: warm stone bench mat with a faint 10 mm grid; boards are dark
+  PCBs (white C3, red S2 Saola) with silver module cans, USB ports,
+  buttons and white silkscreen; parts are recognisable models (banded
+  resistors, slatted white DHT22, domed PIR, twin-can HC-SR04, horned
+  SG90, lens camera); wires are curved jumpers with soft shadows and
+  Dupont housings; parts cast soft shadows and lift when dragged; a
+  dashed rubber-band wire follows the finger while wiring; panels are
+  warm paper/surface tones with one type scale; the code editor stays
+  warm charcoal. Evidence: evidence/contact-sheet.png,
+  evidence/bench-demo.png, evidence/bench-mosaico.png.
 
 ## Honest gaps
-- (none yet — the final look-and-feel verdict is Jon's on his Tab.)
+- Nothing in v0.5.0 has run on Jon's Tab yet. The overall look-and-feel
+  verdict is his (same as the v0.2.1 geometry verdict) — in particular:
+  whether the warm light theme reads well on his panel, whether the mat
+  colour/grid is calm or busy at real bench zoom, drag-lift feel, and
+  the rubber-band wire under real touch (the passive pointer observer
+  only sees positions while a finger is down, by design).
+- The contact-sheet/bench PNGs are host AWT renders of the same model
+  spec the app draws — faithful to the models and layout, but they are
+  not screenshots of the app; small harness-only artifacts are listed
+  under checkpoint D.
+- Static part models show fixed accent colours (e.g. NeoPixel strip
+  pink); live colours still come from the bus at runtime, unchanged.
+- Antigravity's Brief D session stalled on a user-confirmation card;
+  the coordinator finished that slice directly (see checkpoint D). All
+  other slices ran on Antigravity as planned; every acceptance item
+  above was verified by the coordinator personally.

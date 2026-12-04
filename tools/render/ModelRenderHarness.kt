@@ -4,11 +4,13 @@ import com.jondude.esp32projectmaker.data.ALL_BOARDS
 import com.jondude.esp32projectmaker.data.ALL_PARTS
 import com.jondude.esp32projectmaker.data.DetailKind
 import com.jondude.esp32projectmaker.data.DemoProject
+import com.jondude.esp32projectmaker.data.FletcherProject
 import com.jondude.esp32projectmaker.data.MosaicoProject
 import com.jondude.esp32projectmaker.data.appearanceFor
 import com.jondude.esp32projectmaker.data.boardAppearance
 import com.jondude.esp32projectmaker.data.boardById
 import com.jondude.esp32projectmaker.data.partById
+import com.jondude.esp32projectmaker.model.AssemblySpec
 import com.jondude.esp32projectmaker.model.BOARD_INSTANCE
 import com.jondude.esp32projectmaker.model.BoardDef
 import com.jondude.esp32projectmaker.model.PartDef
@@ -16,21 +18,26 @@ import com.jondude.esp32projectmaker.model.PinRef
 import com.jondude.esp32projectmaker.model.PinRole
 import com.jondude.esp32projectmaker.model.PinSide
 import com.jondude.esp32projectmaker.model.Project
+import com.jondude.esp32projectmaker.model.activeBenchProject
 import com.jondude.esp32projectmaker.ui.Align
 import com.jondude.esp32projectmaker.ui.BenchGeometry
 import com.jondude.esp32projectmaker.ui.DrawPrim
 import com.jondude.esp32projectmaker.ui.Pt
 import com.jondude.esp32projectmaker.ui.benchRects
 import com.jondude.esp32projectmaker.ui.boardModelSpec
+import com.jondude.esp32projectmaker.ui.computeArmPoses
 import com.jondude.esp32projectmaker.ui.partDrawOrder
 import com.jondude.esp32projectmaker.ui.partModelSpec
+import com.jondude.esp32projectmaker.ui.yawDialDeg
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Font
+import java.awt.GradientPaint
 import java.awt.Graphics2D
 import java.awt.RadialGradientPaint
 import java.awt.RenderingHints
 import java.awt.geom.AffineTransform
+import java.awt.geom.Arc2D
 import java.awt.geom.Ellipse2D
 import java.awt.geom.Line2D
 import java.awt.geom.Path2D
@@ -41,10 +48,13 @@ import java.awt.geom.RoundRectangle2D
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
+import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -70,15 +80,18 @@ object ModelRenderHarness {
         outDir.mkdirs()
 
         val contactFile = File(outDir, "contact-sheet.png")
-        val demoFile = File(outDir, "bench-demo.png")
-        val mosaicoFile = File(outDir, "bench-mosaico.png")
+        val fletcherBenchFile = File(outDir, "bench-fletcher.png")
+        val fletcherProjectFile = File(outDir, "project-fletcher.png")
+
+        val fletcher = FletcherProject.create()
+        val fletcherBody = fletcher.activeBenchProject(FletcherProject.BODY_BENCH)
 
         renderContactSheet(contactFile)
-        renderBench(DemoProject.create(), demoFile)
-        renderBench(MosaicoProject.create(), mosaicoFile)
+        renderBench(fletcherBody, fletcherBenchFile, label = "${fletcher.name} (Body bench)")
+        renderProjectViewFletcher(FletcherProject.ASSEMBLY, fletcherProjectFile)
 
-        println("Rendered Phase 5 visual evidence:")
-        for (f in listOf(contactFile, demoFile, mosaicoFile)) {
+        println("Rendered Phase 6 visual evidence:")
+        for (f in listOf(contactFile, fletcherBenchFile, fletcherProjectFile)) {
             println("  ${f.path} (${f.length()} bytes)")
         }
     }
@@ -126,7 +139,7 @@ object ModelRenderHarness {
         var y = margin
         g.font = Font("SansSerif", Font.BOLD, 30)
         g.color = INK_DARK
-        g.drawString("ESP32 Project Maker — Phase 5 models", margin, y + 30)
+        g.drawString("ESP32 Project Maker — Phase 6 models", margin, y + 30)
 
         g.font = Font("SansSerif", Font.PLAIN, 14)
         g.color = INK_MUTED
@@ -261,6 +274,7 @@ object ModelRenderHarness {
         val cornerPx = maxOf(3f, 0.06f * minOf(drawW, drawH))
         if (appearance.detail != DetailKind.LED_DOME &&
             appearance.detail != DetailKind.BUZZER &&
+            appearance.detail != DetailKind.MIC_MODULE &&
             appearance.detail != DetailKind.RESISTOR &&
             appearance.detail != DetailKind.DIODE &&
             appearance.detail != DetailKind.REED_SWITCH &&
@@ -292,7 +306,7 @@ object ModelRenderHarness {
 
     // ---------------------------------------------------------------- Full Bench Render
 
-    private fun renderBench(project: Project, outFile: File) {
+    private fun renderBench(project: Project, outFile: File, label: String = project.name) {
         val board = boardById(project.boardId)
         val rects = benchRects(project)
 
@@ -441,7 +455,7 @@ object ModelRenderHarness {
 
         g.font = Font("SansSerif", Font.BOLD, 14)
         g.color = INK_DARK
-        val caption = "${project.name} — Phase 5 bench render (host)"
+        val caption = "$label — Phase 6 bench render (host)"
         val fm = g.fontMetrics
         val captionY = benchAreaH + (captionH + fm.ascent - fm.descent) / 2
         g.drawString(caption, marginPx.toInt(), captionY)
@@ -667,6 +681,523 @@ object ModelRenderHarness {
         }
 
         g.clip = savedClip
+    }
+
+    // ---------------------------------------------------------------- Project View Render (Fletcher ALERT + overlays)
+
+    private fun renderProjectViewFletcher(spec: AssemblySpec, outFile: File) {
+        // ALERT pose from FletcherScript.BODY: [base=90, shoulder=100, elbow=80, wrist=110, roll=90], eye=AWAKE (0,40,0)
+        val alertAngles = mapOf(
+            "servo-base" to 90.0,
+            "servo-shoulder" to 100.0,
+            "servo-elbow" to 80.0,
+            "servo-wrist" to 110.0,
+            "servo-roll" to 90.0
+        )
+        val eyeRgb = 0x002800 // AWAKE = (0, 40, 0)
+        val poses = computeArmPoses(spec, alertAngles)
+        val byId = poses.associateBy { it.jointId }
+        val yawDeg = yawDialDeg(spec, alertAngles) ?: 0.0
+
+        val imgW = 1440
+        val imgH = 980
+        val pad = 32f
+        val headerH = 74f
+        val footerH = 44f
+        val primary = argbColor(0xFF00696D)
+        val primaryDark = argbColor(0xFF00494C)
+        val primaryHi = argbColor(0xFF3A969A)
+        val surface = argbColor(0xFFFFFBF2)
+        val surfaceVariant = argbColor(0xFFEFE8D8)
+        val outline = argbColor(0xFFD8CFBB)
+        val metalRim = argbColor(0xFFCFD6DC)
+        val metalDark = argbColor(0xFF3A4149)
+
+        val img = BufferedImage(imgW, imgH, BufferedImage.TYPE_INT_ARGB)
+        val g = img.createGraphics()
+        configureHints(g)
+
+        // Warm paper background
+        g.color = BG_SHEET
+        g.fillRect(0, 0, imgW, imgH)
+
+        // Header strip
+        g.color = surface
+        g.fillRect(0, 0, imgW, headerH.toInt())
+        g.color = outline
+        g.stroke = BasicStroke(1.2f)
+        g.draw(Line2D.Float(0f, headerH, imgW.toFloat(), headerH))
+
+        g.font = Font("SansSerif", Font.BOLD, 22)
+        g.color = INK_DARK
+        g.drawString("Fletcher — robot arm (Advanced Build)", pad.toInt(), 32)
+        g.font = Font("SansSerif", Font.PLAIN, 13)
+        g.color = INK_MUTED
+        g.drawString("Project view · Body — ESP32-S3 · ALERT pose with live sensor & joint overlays", pad.toInt(), 54)
+
+        // Segmented Bench / Project view pill in top right
+        val segW = 224f; val segH = 34f
+        val segX = imgW - pad - segW; val segY = 20f
+        g.color = surfaceVariant
+        g.fill(RoundRectangle2D.Float(segX, segY, segW, segH, 14f, 14f))
+        g.color = outline
+        g.draw(RoundRectangle2D.Float(segX, segY, segW, segH, 14f, 14f))
+        g.color = primary
+        g.fill(RoundRectangle2D.Float(segX + segW * 0.44f, segY + 3f, segW * 0.54f, segH - 6f, 11f, 11f))
+        drawCenteredText(g, "Bench", segX + segW * 0.22f, segY + 22f, Font("SansSerif", Font.BOLD, 12), INK_MUTED)
+        drawCenteredText(g, "Project view", segX + segW * 0.71f, segY + 22f, Font("SansSerif", Font.BOLD, 12), Color.WHITE)
+
+        // Main row: Arm side view canvas + Yaw dial card
+        val topY = headerH + 22f
+        val dialCardW = 248f
+        val cardGap = 20f
+        val armX = pad
+        val armY = topY
+        val armW = imgW - pad * 2f - dialCardW - cardGap
+        val armH = 560f
+
+        val armShape = RoundRectangle2D.Float(armX, armY, armW, armH, 20f, 20f)
+        val savedClip = g.clip
+        g.clip(armShape)
+
+        // Warm drafting mat backdrop gradient
+        val savedPaint = g.paint
+        g.paint = GradientPaint(armX, armY, argbColor(0xFFEBE4D4), armX, armY + armH, argbColor(0xFFDCD3BF))
+        g.fill(armShape)
+        g.paint = savedPaint
+
+        val scale = armH / spec.viewScaleMm
+        val ox = armX + armW * 0.34f
+        val oy = armY + armH * 0.78f
+        val groundY = oy + 14f * scale
+        fun ptx(x: Float) = ox + x * scale
+        fun pty(y: Float) = oy + y * scale
+
+        // 25 mm / 50 mm drafting grid
+        val stepPx = 25f * scale
+        g.stroke = BasicStroke(1f)
+        var gx = ox; var idx = 0
+        while (gx <= armX + armW) {
+            g.color = if (idx % 2 == 0) argbColor(0x20000000) else argbColor(0x12000000)
+            g.draw(Line2D.Float(gx, armY, gx, groundY))
+            gx += stepPx; idx++
+        }
+        gx = ox - stepPx; idx = 1
+        while (gx >= armX) {
+            g.color = if (idx % 2 == 0) argbColor(0x20000000) else argbColor(0x12000000)
+            g.draw(Line2D.Float(gx, armY, gx, groundY))
+            gx -= stepPx; idx++
+        }
+        var gy = groundY; idx = 0
+        while (gy >= armY) {
+            g.color = if (idx % 2 == 0) argbColor(0x20000000) else argbColor(0x12000000)
+            g.draw(Line2D.Float(armX, gy, armX + armW, gy))
+            gy -= stepPx; idx++
+        }
+
+        // Ground bench plane
+        g.color = argbColor(0xFFCBBFA9)
+        g.fill(Rectangle2D.Float(armX, groundY, armW, armY + armH - groundY))
+        g.color = argbColor(0xFF8C8170)
+        g.stroke = BasicStroke(2.2f)
+        g.draw(Line2D.Float(armX, groundY, armX + armW, groundY))
+
+        // Ground contact shadows
+        val segJoints = spec.joints.filter { !it.yawAxis && it.linkLengthMm > 0f }
+        val lastPose = segJoints.lastOrNull()?.let { byId[it.jointId] }
+        drawRadialOval(g, ox, groundY + 3f * scale, 54f * scale, 9f * scale, argbColor(0x3D2B2620), argbColor(0x002B2620))
+        if (lastPose != null) {
+            val hx = ptx(lastPose.tipXMm)
+            val shadowCx = (ox + hx * 1.15f) / 2.15f + 10f * scale
+            drawRadialOval(g, shadowCx, groundY + 4f * scale, 72f * scale, 8f * scale, argbColor(0x262B2620), argbColor(0x002B2620))
+        }
+
+        // Base pedestal + mounting bolts + yaw collar + clevis yoke
+        val baseW = 78f * scale; val baseH = 11f * scale
+        g.color = argbColor(0xFF3E3A34)
+        g.fill(RoundRectangle2D.Float(ox - baseW / 2f, groundY - baseH, baseW, baseH, 8f * scale, 8f * scale))
+        g.color = argbColor(0xFF59534A)
+        g.fill(RoundRectangle2D.Float(ox - baseW / 2f + 2f * scale, groundY - baseH + 1.5f * scale, baseW - 4f * scale, 3f * scale, 4f, 4f))
+        for (bx in listOf(-30f, 30f)) {
+            val bcx = ox + bx * scale; val bcy = groundY - baseH * 0.55f
+            g.color = metalRim; g.fill(Ellipse2D.Float(bcx - 2.6f * scale, bcy - 2.6f * scale, 5.2f * scale, 5.2f * scale))
+            g.color = metalDark; g.fill(Ellipse2D.Float(bcx - 1.2f * scale, bcy - 1.2f * scale, 2.4f * scale, 2.4f * scale))
+        }
+        val collarW = 46f * scale; val collarH = 7f * scale
+        g.color = argbColor(0xFF282521)
+        g.fill(RoundRectangle2D.Float(ox - collarW / 2f, groundY - baseH - collarH + 1f, collarW, collarH, 5f, 5f))
+        g.color = primaryHi
+        g.stroke = BasicStroke(2.2f * scale, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.draw(Line2D.Float(ox - collarW * 0.38f, groundY - baseH - collarH * 0.45f, ox + collarW * 0.38f, groundY - baseH - collarH * 0.45f))
+        val yokeW = 28f * scale
+        g.color = argbColor(0xFF33302B)
+        g.fill(RoundRectangle2D.Float(ox - yokeW / 2f, oy - 6f * scale, yokeW, (groundY - baseH - collarH) - (oy - 6f * scale) + 2f, 10f, 10f))
+
+        // Tapered arm links
+        segJoints.forEachIndexed { i, j ->
+            val p = byId[j.jointId] ?: return@forEachIndexed
+            val rStart = when (i) { 0 -> 10.5f * scale; 1 -> 8.5f * scale; else -> 6.8f * scale }
+            val rEnd = when (i) { 0 -> 8.2f * scale; 1 -> 6.6f * scale; else -> 5.6f * scale }
+            drawAwtTaperedLink(
+                g, ptx(p.xMm), pty(p.yMm), ptx(p.tipXMm), pty(p.tipYMm),
+                rStart, rEnd, primary, primaryDark, primaryHi, argbColor(0x4500282A)
+            )
+        }
+
+        // Joint hardware (collar + silver horn + 4 bolts + axle)
+        segJoints.forEachIndexed { i, j ->
+            val p = byId[j.jointId] ?: return@forEachIndexed
+            val outerR = when (i) { 0 -> 11.5f * scale; 1 -> 9.2f * scale; else -> 7.4f * scale }
+            drawAwtJointHardware(g, ptx(p.xMm), pty(p.yMm), outerR, p.directionDeg, primary, metalRim, metalDark)
+        }
+
+        // Sculpted sensor head + live glowing 12-LED eye ring + roll indicator
+        if (lastPose != null) {
+            val hx = ptx(lastPose.tipXMm); val hy = pty(lastPose.tipYMm)
+            val rollJoint = spec.joints.firstOrNull { it.linkLengthMm <= 0f && !it.yawAxis && it.parentJointId == lastPose.jointId }
+            val rollDeg = rollJoint?.let { ((alertAngles[it.servoInstanceId] ?: it.neutralServoDeg) - it.neutralServoDeg) * it.sign } ?: 0.0
+            drawAwtSensorHead(g, hx, hy, lastPose.directionDeg, rollDeg, scale, eyeRgb, primary)
+        }
+
+        // Top-left LIVE POSE pill
+        val pillX = armX + 16f; val pillY = armY + 16f; val pillW = 112f; val pillH = 28f
+        g.color = Color(255, 251, 242, 228)
+        g.fill(RoundRectangle2D.Float(pillX, pillY, pillW, pillH, 12f, 12f))
+        g.color = outline
+        g.stroke = BasicStroke(1.2f)
+        g.draw(RoundRectangle2D.Float(pillX, pillY, pillW, pillH, 12f, 12f))
+        g.color = argbColor(0xFF2E7D32)
+        g.fill(Ellipse2D.Float(pillX + 11f, pillY + 9.5f, 9f, 9f))
+        g.font = Font("SansSerif", Font.BOLD, 11)
+        g.color = primary
+        g.drawString("LIVE POSE", pillX + 27f, pillY + 18f)
+
+        g.clip = savedClip
+        g.color = outline
+        g.stroke = BasicStroke(1.5f)
+        g.draw(armShape)
+
+        // Yaw dial card to the right
+        val dialX = armX + armW + cardGap
+        val dialY = armY
+        val dialH = 280f
+        val dialCard = RoundRectangle2D.Float(dialX, dialY, dialCardW, dialH, 20f, 20f)
+        g.color = surface; g.fill(dialCard)
+        g.color = outline; g.stroke = BasicStroke(1.5f); g.draw(dialCard)
+        drawCenteredText(g, "BASE YAW", dialX + dialCardW / 2f, dialY + 28f, Font("SansSerif", Font.BOLD, 12), INK_MUTED)
+
+        val dcx = dialX + dialCardW / 2f
+        val dcy = dialY + 132f
+        val dr = 84f
+        g.color = argbColor(0xFFF3EDE0)
+        g.fill(Ellipse2D.Float(dcx - dr, dcy - dr, dr * 2f, dr * 2f))
+        g.color = outline
+        g.stroke = BasicStroke(2f)
+        g.draw(Ellipse2D.Float(dcx - dr, dcy - dr, dr * 2f, dr * 2f))
+        g.color = Color(0, 105, 109, 36)
+        g.fill(Arc2D.Float(dcx - dr * 0.82f, dcy - dr * 0.82f, dr * 1.64f, dr * 1.64f, 0f, 180f, Arc2D.PIE))
+
+        for (t in 0 until 24) {
+            val a = Math.toRadians(t * 15.0 - 90.0)
+            val major = t % 3 == 0
+            val inner = dr * if (major) 0.78f else 0.87f
+            g.color = if (major) INK_MUTED else outline
+            g.stroke = BasicStroke(if (major) 2f else 1.1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            g.draw(Line2D.Float(dcx + (cos(a) * inner).toFloat(), dcy + (sin(a) * inner).toFloat(), dcx + (cos(a) * (dr - 2f)).toFloat(), dcy + (sin(a) * (dr - 2f)).toFloat()))
+        }
+        val ya = Math.toRadians(yawDeg - 90.0)
+        val tipX = dcx + (cos(ya) * dr * 0.76f).toFloat()
+        val tipY = dcy + (sin(ya) * dr * 0.76f).toFloat()
+        val wedge = Path2D.Float().apply {
+            moveTo(tipX, tipY)
+            lineTo(dcx + (cos(ya - 2.35) * dr * 0.24f).toFloat(), dcy + (sin(ya - 2.35) * dr * 0.24f).toFloat())
+            lineTo(dcx + (cos(ya + 2.35) * dr * 0.24f).toFloat(), dcy + (sin(ya + 2.35) * dr * 0.24f).toFloat())
+            closePath()
+        }
+        g.color = primary; g.fill(wedge)
+        g.color = surface; g.fill(Ellipse2D.Float(dcx - dr * 0.14f, dcy - dr * 0.14f, dr * 0.28f, dr * 0.28f))
+        g.color = primary; g.stroke = BasicStroke(2.2f); g.draw(Ellipse2D.Float(dcx - dr * 0.14f, dcy - dr * 0.14f, dr * 0.28f, dr * 0.28f))
+
+        // Yaw value badge
+        val yBadge = RoundRectangle2D.Float(dcx - 42f, dialY + 232f, 84f, 30f, 10f, 10f)
+        g.color = Color(0, 105, 109, 30); g.fill(yBadge)
+        drawCenteredText(g, "${"%.0f".format(yawDeg)}°", dcx, dialY + 252f, Font("Monospaced", Font.BOLD, 16), primary)
+
+        // Pose summary card beneath Yaw dial
+        val infoY = dialY + dialH + 18f
+        val infoH = armH - dialH - 18f
+        val infoCard = RoundRectangle2D.Float(dialX, infoY, dialCardW, infoH, 20f, 20f)
+        g.color = surface; g.fill(infoCard)
+        g.color = outline; g.stroke = BasicStroke(1.5f); g.draw(infoCard)
+        g.font = Font("SansSerif", Font.BOLD, 12); g.color = INK_MUTED
+        g.drawString("POSE STATE", (dialX + 18f).toInt(), (infoY + 28f).toInt())
+        g.font = Font("SansSerif", Font.BOLD, 18); g.color = primary
+        g.drawString("ALERT", (dialX + 18f).toInt(), (infoY + 56f).toInt())
+        g.font = Font("SansSerif", Font.PLAIN, 12); g.color = INK_MUTED
+        g.drawString("Head raised, facing forward.", (dialX + 18f).toInt(), (infoY + 78f).toInt())
+        g.drawString("Eye ring: AWAKE (green)", (dialX + 18f).toInt(), (infoY + 98f).toInt())
+        g.drawString("5 servos live on PCA9685", (dialX + 18f).toInt(), (infoY + 118f).toInt())
+        // Mini eye ring preview swatch inside card
+        g.color = argbColor(0xFF15191E)
+        g.fill(Ellipse2D.Float(dialX + 18f, infoY + 146f, 44f, 44f))
+        val awakeLed = awtDisplayEyeColor(eyeRgb)
+        for (k in 0 until 12) {
+            val a = Math.toRadians(k * 30.0 - 90.0)
+            val lx = dialX + 40f + (cos(a) * 14f).toFloat()
+            val ly = infoY + 168f + (sin(a) * 14f).toFloat()
+            g.color = awakeLed
+            g.fill(Ellipse2D.Float(lx - 2.6f, ly - 2.6f, 5.2f, 5.2f))
+        }
+        g.font = Font("Monospaced", Font.BOLD, 12); g.color = INK_DARK
+        g.drawString("#002800", (dialX + 74f).toInt(), (infoY + 166f).toInt())
+        g.font = Font("SansSerif", Font.PLAIN, 11); g.color = INK_MUTED
+        g.drawString("12-LED NeoPixel ring", (dialX + 74f).toInt(), (infoY + 183f).toInt())
+
+        // Bottom overlays: SENSORS row + JOINTS instrument row
+        var rowY = armY + armH + 22f
+        g.font = Font("SansSerif", Font.BOLD, 11); g.color = INK_MUTED
+        g.drawString("SENSORS", pad.toInt(), (rowY + 12f).toInt())
+        rowY += 20f
+        val sensorChips = listOf(
+            Triple("Presence", "Detected", argbColor(0xFF2E7D32) to true),
+            Triple("Distance", "72 cm", primary to false),
+            Triple("Gesture", "none", outline to false),
+            Triple("Sound", "24%", outline to false),
+            Triple("Eye ring", "#002800", awakeLed to true)
+        )
+        var chipX = pad
+        for ((lbl, valText, style) in sensorChips) {
+            val (dotC, active) = style
+            g.font = Font("SansSerif", Font.PLAIN, 12)
+            val lw = g.fontMetrics.stringWidth(lbl)
+            g.font = Font("Monospaced", Font.BOLD, 13)
+            val vw = g.fontMetrics.stringWidth(valText)
+            val cw = 28f + lw + 10f + vw + 16f
+            val ch = 36f
+            val r = RoundRectangle2D.Float(chipX, rowY, cw, ch, 14f, 14f)
+            g.color = if (active) Color(0, 105, 109, 28) else surface; g.fill(r)
+            g.color = if (active) Color(0, 105, 109, 115) else outline; g.stroke = BasicStroke(1.2f); g.draw(r)
+            g.color = dotC; g.fill(Ellipse2D.Float(chipX + 12f, rowY + 13.5f, 9f, 9f))
+            g.font = Font("SansSerif", Font.PLAIN, 12); g.color = INK_MUTED
+            g.drawString(lbl, (chipX + 27f).toInt(), (rowY + 23f).toInt())
+            g.font = Font("Monospaced", Font.BOLD, 13); g.color = INK_DARK
+            g.drawString(valText, (chipX + 27f + lw + 10f).toInt(), (rowY + 23f).toInt())
+            chipX += cw + 12f
+        }
+
+        rowY += 56f
+        g.font = Font("SansSerif", Font.BOLD, 11); g.color = INK_MUTED
+        g.drawString("JOINTS", pad.toInt(), (rowY + 12f).toInt())
+        rowY += 20f
+        var jx = pad
+        for (j in spec.joints) {
+            val ang = alertAngles[j.servoInstanceId]
+            val jw = 185f; val jh = 56f
+            val jr = RoundRectangle2D.Float(jx, rowY, jw, jh, 14f, 14f)
+            g.color = surface; g.fill(jr)
+            g.color = Color(0, 105, 109, 110); g.stroke = BasicStroke(1.2f); g.draw(jr)
+            g.color = primary; g.fill(Ellipse2D.Float(jx + 12f, rowY + 13f, 7f, 7f))
+            g.font = Font("SansSerif", Font.BOLD, 10); g.color = INK_MUTED
+            g.drawString(j.name.uppercase(), (jx + 24f).toInt(), (rowY + 20f).toInt())
+            g.font = Font("Monospaced", Font.BOLD, 18); g.color = primary
+            g.drawString(ang?.let { "${"%.0f".format(it)}°" } ?: "—", (jx + 12f).toInt(), (rowY + 44f).toInt())
+            jx += jw + 12f
+        }
+
+        // Footer bar
+        val footerY = imgH - footerH
+        g.color = argbColor(0xFFF5F0E6)
+        g.fillRect(0, footerY.toInt(), imgW, footerH.toInt())
+        g.color = argbColor(0xFFBDB4A2)
+        g.stroke = BasicStroke(1f)
+        g.draw(Line2D.Float(0f, footerY, imgW.toFloat(), footerY))
+        g.font = Font("SansSerif", Font.BOLD, 13); g.color = INK_DARK
+        g.drawString("Fletcher Project View — ALERT pose + overlays (Phase 6 host render)", pad.toInt(), (footerY + 27f).toInt())
+        g.font = Font("SansSerif", Font.PLAIN, 12); g.color = INK_MUTED
+        val meta = "5 joints · base 90° · shoulder 100° · elbow 80° · wrist 110° · roll 90°"
+        g.drawString(meta, imgW - pad.toInt() - g.fontMetrics.stringWidth(meta), (footerY + 27f).toInt())
+
+        g.dispose()
+        ImageIO.write(img, "PNG", outFile)
+    }
+
+    private fun awtDisplayEyeColor(rgb: Int): Color {
+        val r = ((rgb ushr 16) and 0xFF).toFloat()
+        val g = ((rgb ushr 8) and 0xFF).toFloat()
+        val b = (rgb and 0xFF).toFloat()
+        val maxC = maxOf(r, g, b).coerceAtLeast(1f)
+        val targetPeak = (200f + (maxC / 64f).coerceIn(0f, 1f) * 55f).coerceAtMost(255f)
+        val gain = (targetPeak / maxC).coerceAtLeast(1f)
+        return Color(
+            (r * gain).roundToInt().coerceIn(0, 255),
+            (g * gain).roundToInt().coerceIn(0, 255),
+            (b * gain).roundToInt().coerceIn(0, 255),
+            255
+        )
+    }
+
+    private fun drawRadialOval(g: Graphics2D, cx: Float, cy: Float, rx: Float, ry: Float, inner: Color, outer: Color) {
+        val savedTx = g.transform
+        val savedPaint = g.paint
+        g.translate(cx.toDouble(), cy.toDouble())
+        g.scale(1.0, (ry / rx).toDouble())
+        g.paint = RadialGradientPaint(Point2D.Float(0f, 0f), rx, floatArrayOf(0f, 1f), arrayOf(inner, outer))
+        g.fill(Ellipse2D.Float(-rx, -rx, rx * 2f, rx * 2f))
+        g.paint = savedPaint
+        g.transform = savedTx
+    }
+
+    private fun drawAwtTaperedLink(
+        g: Graphics2D,
+        sx: Float, sy: Float, ex: Float, ey: Float,
+        rStart: Float, rEnd: Float,
+        fill: Color, stroke: Color, highlight: Color, slotColor: Color
+    ) {
+        val dx = ex - sx; val dy = ey - sy
+        val len = sqrt(dx * dx + dy * dy)
+        if (len < 1f) return
+        val ux = dx / len; val uy = dy / len
+        val nx = -uy; val ny = ux
+        fun path(ox: Float, oy: Float) = Path2D.Float().apply {
+            moveTo(sx + ox + nx * rStart, sy + oy + ny * rStart)
+            lineTo(ex + ox + nx * rEnd, ey + oy + ny * rEnd)
+            lineTo(ex + ox - nx * rEnd, ey + oy - ny * rEnd)
+            lineTo(sx + ox - nx * rStart, sy + oy - ny * rStart)
+            closePath()
+        }
+        g.color = argbColor(0x2A000000)
+        g.fill(path(3f, 4f))
+        g.fill(Ellipse2D.Float(sx + 3f - rStart, sy + 4f - rStart, rStart * 2f, rStart * 2f))
+        g.fill(Ellipse2D.Float(ex + 3f - rEnd, ey + 4f - rEnd, rEnd * 2f, rEnd * 2f))
+
+        val body = path(0f, 0f)
+        g.color = fill
+        g.fill(body)
+        g.fill(Ellipse2D.Float(sx - rStart, sy - rStart, rStart * 2f, rStart * 2f))
+        g.fill(Ellipse2D.Float(ex - rEnd, ey - rEnd, rEnd * 2f, rEnd * 2f))
+        g.color = stroke
+        g.stroke = BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.draw(body)
+
+        // Bevel highlight
+        g.color = Color(highlight.red, highlight.green, highlight.blue, 168)
+        g.stroke = BasicStroke(maxOf(2f, rEnd * 0.28f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.draw(
+            Line2D.Float(
+                sx + ux * rStart * 0.9f - nx * rStart * 0.45f,
+                sy + uy * rStart * 0.9f - ny * rStart * 0.45f,
+                ex - ux * rEnd * 0.9f - nx * rEnd * 0.45f,
+                ey - uy * rEnd * 0.9f - ny * rEnd * 0.45f
+            )
+        )
+        // Center lightening slot
+        if (len > (rStart + rEnd) * 1.8f) {
+            g.color = slotColor
+            g.stroke = BasicStroke(maxOf(2.5f, rEnd * 0.42f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            g.draw(
+                Line2D.Float(
+                    sx + ux * rStart * 1.45f, sy + uy * rStart * 1.45f,
+                    ex - ux * rEnd * 1.45f, ey - uy * rEnd * 1.45f
+                )
+            )
+        }
+    }
+
+    private fun drawAwtJointHardware(
+        g: Graphics2D,
+        cx: Float, cy: Float, outerR: Float, angleDeg: Double,
+        accent: Color, horn: Color, boltDark: Color
+    ) {
+        g.color = argbColor(0xFF2B2F34)
+        g.fill(Ellipse2D.Float(cx - outerR, cy - outerR, outerR * 2f, outerR * 2f))
+        g.color = accent
+        g.stroke = BasicStroke(maxOf(2f, outerR * 0.20f))
+        g.draw(Ellipse2D.Float(cx - outerR, cy - outerR, outerR * 2f, outerR * 2f))
+        val hornR = outerR * 0.72f
+        g.color = horn
+        g.fill(Ellipse2D.Float(cx - hornR, cy - hornR, hornR * 2f, hornR * 2f))
+        g.color = argbColor(0xFF8C97A3)
+        g.stroke = BasicStroke(1.2f)
+        g.draw(Ellipse2D.Float(cx - hornR, cy - hornR, hornR * 2f, hornR * 2f))
+        val boltOrbit = hornR * 0.62f
+        val boltR = maxOf(1.5f, outerR * 0.11f)
+        val baseRad = Math.toRadians(angleDeg)
+        g.color = boltDark
+        for (k in 0 until 4) {
+            val a = baseRad + k * (PI / 2.0)
+            val bx = cx + (cos(a) * boltOrbit).toFloat()
+            val by = cy + (sin(a) * boltOrbit).toFloat()
+            g.fill(Ellipse2D.Float(bx - boltR, by - boltR, boltR * 2f, boltR * 2f))
+        }
+        val axleR = outerR * 0.28f
+        g.color = boltDark; g.fill(Ellipse2D.Float(cx - axleR, cy - axleR, axleR * 2f, axleR * 2f))
+        g.color = argbColor(0xFFEAEFF2); g.fill(Ellipse2D.Float(cx - axleR * 0.55f, cy - axleR * 0.55f, axleR * 1.1f, axleR * 1.1f))
+        g.color = Color.WHITE; g.fill(Ellipse2D.Float(cx - axleR * 0.35f, cy - axleR * 0.35f, axleR * 0.4f, axleR * 0.4f))
+    }
+
+    private fun drawAwtSensorHead(
+        g: Graphics2D,
+        cx: Float, cy: Float, directionDeg: Double, rollDeg: Double,
+        scale: Float, eyeRgb: Int, accent: Color
+    ) {
+        val podW = 30f * scale; val podH = 22f * scale; val eyeR = 8.4f * scale
+        val savedTx = g.transform
+        g.translate(cx.toDouble(), cy.toDouble())
+        g.rotate(Math.toRadians(directionDeg))
+        // Shadow
+        g.color = argbColor(0x2C000000)
+        g.fill(RoundRectangle2D.Float(-podW * 0.30f + 2.5f, -podH * 0.50f + 3.5f, podW, podH, 12f * scale, 12f * scale))
+        // Body pod
+        g.color = argbColor(0xFF283036)
+        g.fill(RoundRectangle2D.Float(-podW * 0.30f, -podH * 0.50f, podW, podH, 12f * scale, 12f * scale))
+        g.color = accent
+        g.stroke = BasicStroke(2f)
+        g.draw(RoundRectangle2D.Float(-podW * 0.30f, -podH * 0.50f, podW, podH, 12f * scale, 12f * scale))
+        // Front optical visor
+        g.color = argbColor(0xFF0E1318)
+        g.fill(RoundRectangle2D.Float(podW * 0.52f, -podH * 0.36f, podW * 0.16f, podH * 0.72f, 5f * scale, 5f * scale))
+        g.color = argbColor(0xFF4FC3F7)
+        g.fill(Ellipse2D.Float(podW * 0.60f - 1.8f * scale, -podH * 0.14f - 1.8f * scale, 3.6f * scale, 3.6f * scale))
+        g.color = argbColor(0xFF9575CD)
+        g.fill(Ellipse2D.Float(podW * 0.60f - 1.6f * scale, podH * 0.14f - 1.6f * scale, 3.2f * scale, 3.2f * scale))
+        g.transform = savedTx
+
+        // 12-LED Eye Ring + ambient live glow
+        val rx = cx + (cos(Math.toRadians(directionDeg)) * 4f * scale).toFloat()
+        val ry = cy + (sin(Math.toRadians(directionDeg)) * 4f * scale).toFloat()
+        val eyeC = awtDisplayEyeColor(eyeRgb)
+        val savedPaint = g.paint
+        g.paint = RadialGradientPaint(
+            Point2D.Float(rx, ry),
+            eyeR * 2.2f,
+            floatArrayOf(0f, 0.5f, 1f),
+            arrayOf(Color(eyeC.red, eyeC.green, eyeC.blue, 105), Color(eyeC.red, eyeC.green, eyeC.blue, 36), Color(eyeC.red, eyeC.green, eyeC.blue, 0))
+        )
+        g.fill(Ellipse2D.Float(rx - eyeR * 2.2f, ry - eyeR * 2.2f, eyeR * 4.4f, eyeR * 4.4f))
+        g.paint = savedPaint
+
+        g.color = argbColor(0xFF15191E)
+        g.fill(Ellipse2D.Float(rx - eyeR, ry - eyeR, eyeR * 2f, eyeR * 2f))
+        g.color = argbColor(0xFF546E7A)
+        g.stroke = BasicStroke(1.5f)
+        g.draw(Ellipse2D.Float(rx - eyeR, ry - eyeR, eyeR * 2f, eyeR * 2f))
+        val ledOrbit = eyeR * 0.70f
+        val ledR = maxOf(1.8f, eyeR * 0.17f)
+        g.color = eyeC
+        for (k in 0 until 12) {
+            val a = Math.toRadians(k * 30.0 - 90.0)
+            val lx = rx + (cos(a) * ledOrbit).toFloat()
+            val ly = ry + (sin(a) * ledOrbit).toFloat()
+            g.fill(Ellipse2D.Float(lx - ledR, ly - ledR, ledR * 2f, ledR * 2f))
+        }
+        g.color = argbColor(0xFF0A0D10)
+        g.fill(Ellipse2D.Float(rx - eyeR * 0.44f, ry - eyeR * 0.44f, eyeR * 0.88f, eyeR * 0.88f))
+        val rollRad = Math.toRadians(rollDeg - 90.0)
+        g.color = argbColor(0xFFF5EFE4)
+        g.stroke = BasicStroke(maxOf(2.2f, 2.2f * scale), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.draw(Line2D.Float(rx, ry, rx + (cos(rollRad) * eyeR * 0.42f).toFloat(), ry + (sin(rollRad) * eyeR * 0.42f).toFloat()))
+        g.color = Color(144, 202, 249, 145)
+        g.fill(Ellipse2D.Float(rx - eyeR * 0.24f, ry - eyeR * 0.24f, eyeR * 0.24f, eyeR * 0.24f))
     }
 
     // ---------------------------------------------------------------- Helpers

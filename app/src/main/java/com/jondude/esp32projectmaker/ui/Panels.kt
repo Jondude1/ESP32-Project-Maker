@@ -1,6 +1,8 @@
 package com.jondude.esp32projectmaker.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,9 +13,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -42,7 +50,7 @@ import com.jondude.esp32projectmaker.benchcore.BenchCoreStatus
 import com.jondude.esp32projectmaker.live.LiveSessionState
 import com.jondude.esp32projectmaker.live.LiveSessionStatus
 import com.jondude.esp32projectmaker.teach.LessonStep
-import com.jondude.esp32projectmaker.teach.SenseTheRoom
+import com.jondude.esp32projectmaker.teach.LESSONS
 import com.jondude.esp32projectmaker.runtime.RunLock
 import com.jondude.esp32projectmaker.runtime.RunState
 import androidx.compose.runtime.Composable
@@ -56,8 +64,11 @@ import androidx.compose.ui.unit.sp
 import com.jondude.esp32projectmaker.data.ALL_BOARDS
 import com.jondude.esp32projectmaker.data.ALL_PARTS
 import com.jondude.esp32projectmaker.data.WIRE_PALETTE
+import com.jondude.esp32projectmaker.data.boardAppearance
 import com.jondude.esp32projectmaker.data.boardById
 import com.jondude.esp32projectmaker.domain.Severity
+import com.jondude.esp32projectmaker.model.effectiveBenches
+import com.jondude.esp32projectmaker.shareFlashPackage
 
 private val EditorSurface = Color(0xFF2E2A26)
 private val EditorText = Color(0xFFF5EFE4)
@@ -371,6 +382,14 @@ fun CodePanel(vm: AppViewModel) {
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
+        val fullProject by vm.fullProject.collectAsState()
+        if (fullProject.effectiveBenches().size >= 2) {
+            Text(
+                "Multi-board project: code runs for the board you're viewing — one board at a time in this version.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Text(
             "main.py",
@@ -540,6 +559,9 @@ fun CodePanel(vm: AppViewModel) {
             modifier = Modifier.fillMaxWidth()
         ) { Text("Compile & run on BenchCore") }
         Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        FlashSection(vm)
+        Spacer(Modifier.height(12.dp))
         Text(
             "Supported on BenchCore",
             style = MaterialTheme.typography.titleSmall,
@@ -574,9 +596,9 @@ fun CodePanel(vm: AppViewModel) {
 fun EnvironmentPanel(vm: AppViewModel) {
     val env by vm.environment.collectAsState()
     @Composable
-    fun slider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+    fun slider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int = 0, onChange: (Float) -> Unit) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-        Slider(value = value, onValueChange = onChange, valueRange = range)
+        Slider(value = value, onValueChange = onChange, valueRange = range, steps = steps)
     }
     Column(
         modifier = Modifier
@@ -615,6 +637,22 @@ fun EnvironmentPanel(vm: AppViewModel) {
                 color = MaterialTheme.colorScheme.onSurface
             )
             Switch(checked = env.motion, onCheckedChange = { m -> vm.setWorld("motion", if (m) 1.0 else 0.0) { it.copy(motion = m) } })
+        }
+        slider("Sound level (mic): ${env.soundLevelPct} %", env.soundLevelPct.toFloat(), 0f..100f) { v ->
+            vm.setWorld("sound", v.toDouble()) { it.copy(soundLevelPct = Math.round(v)) }
+        }
+        val gestureNames = listOf("none", "up", "down", "left", "right", "near", "far")
+        slider("Gesture (APDS-9960): ${env.gesture}", gestureNames.indexOf(env.gesture).coerceAtLeast(0).toFloat(), 0f..6f, steps = 5) { v ->
+            vm.setWorld("gesture", v.toDouble()) { it.copy(gesture = gestureNames[Math.round(v).coerceIn(0, 6)]) }
+        }
+        Row {
+            Text(
+                "Presence (mmWave)",
+                modifier = Modifier.weight(1f).padding(top = 12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Switch(checked = env.presence, onCheckedChange = { m -> vm.setWorld("presence", if (m) 1.0 else 0.0) { it.copy(presence = m) } })
         }
         val controls = vm.partControls()
         if (controls.isNotEmpty()) {
@@ -862,40 +900,108 @@ fun AgentPanel(vm: AppViewModel) {
 
         val activeTeach = teachState
         if (activeTeach == null) {
-            val lesson = SenseTheRoom.lesson
-            val boardMatches = project.boardId == lesson.requiredBoardId
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
-                    .padding(12.dp)
-            ) {
-                Text(lesson.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(2.dp))
-                Text(lesson.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                if (boardMatches) {
-                    Button(onClick = { vm.startLesson(lesson) }) {
-                        Text("Start lesson")
+            for (lesson in LESSONS) {
+                val boardMatches = project.boardId == lesson.requiredBoardId
+                val isAdvancedTour = lesson.requiredProjectId != null
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (isAdvancedTour) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .border(
+                            width = if (isAdvancedTour) 1.dp else 0.dp,
+                            color = if (isAdvancedTour) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .padding(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            lesson.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                "${lesson.steps.size} steps",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                } else {
-                    Text(
-                        teachMismatch
-                            ?: "This lesson uses ${boardById(lesson.requiredBoardId).name}, but the open project uses ${boardById(project.boardId).name}.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
+                    if (isAdvancedTour) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    "Advanced Build tour",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    boardById(lesson.requiredBoardId).name,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(lesson.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
-                    Button(onClick = { vm.startLessonOnFreshBoard(lesson) }) {
-                        Text("Open fresh DevKitC project")
+                    if (boardMatches) {
+                        Button(onClick = { vm.startLesson(lesson) }) {
+                            Text("Start lesson")
+                        }
+                    } else {
+                        Text(
+                            teachMismatch
+                                ?: "This lesson uses ${boardById(lesson.requiredBoardId).name}, but the open project uses ${boardById(project.boardId).name}.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        if (lesson.requiredProjectId == null) {
+                            Button(onClick = { vm.startLessonOnFreshBoard(lesson) }) {
+                                Text("Open fresh DevKitC project")
+                            }
+                        }
                     }
                 }
+                Spacer(Modifier.height(8.dp))
             }
         } else {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
                     .padding(12.dp)
             ) {
                 Row(
@@ -905,6 +1011,25 @@ fun AgentPanel(vm: AppViewModel) {
                 ) {
                     Text(activeTeach.lesson.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                     Text(activeTeach.progressLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                // Subtle warm progress track
+                val progressFrac = if (activeTeach.totalSteps > 0) {
+                    if (activeTeach.finished) 1f else ((activeTeach.stepIndex + 1).toFloat() / activeTeach.totalSteps.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progressFrac)
+                            .height(4.dp)
+                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
+                    )
                 }
                 if (!activeTeach.lastExplainAfter.isNullOrBlank() && !activeTeach.finished) {
                     Spacer(Modifier.height(8.dp))
@@ -934,7 +1059,37 @@ fun AgentPanel(vm: AppViewModel) {
                         OutlinedButton(onClick = { vm.exitLesson() }) { Text("Exit lesson") }
                     }
                 } else {
-                    Text(step.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            step.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (step is LessonStep.HighlightPart) {
+                            // Keeps the Phase 5 cyan highlight cue linking the card to the glowing part on the bench.
+                            Row(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
+                                    .border(1.dp, Color(0xFF00ACC1), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(Modifier.size(7.dp).background(Color(0xFF00E5FF), CircleShape))
+                                Text(
+                                    "On bench",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text(step.instruction, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                     if (step is LessonStep.SetCode && step.explainBefore.isNotBlank()) {
@@ -1134,32 +1289,146 @@ fun ProjectMenuPanel(
             modifier = Modifier.padding(4.dp)
         )
         for (p in projects) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 3.dp)
-                    .background(
-                        if (p.id == current.id) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                        else MaterialTheme.colorScheme.surfaceVariant,
-                        RoundedCornerShape(8.dp)
+            val isCurrent = p.id == current.id
+            val benches = p.effectiveBenches()
+            val isFlagship = p.assembly != null || benches.size >= 2
+            val cardShape = RoundedCornerShape(10.dp)
+            if (isFlagship) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .clip(cardShape)
+                        .background(
+                            if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.07f),
+                            cardShape
+                        )
+                        .border(
+                            width = if (isCurrent) 1.5.dp else 1.dp,
+                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            shape = cardShape
+                        )
+                        .clickable { vm.openProject(p.id) }
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Miniature articulated arm glyph for flagship Advanced Build projects
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(9.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(9.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        FlagshipArmGlyph(
+                            primary = MaterialTheme.colorScheme.primary,
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            ink = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            p.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    "Advanced Build",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                            if (benches.size >= 2) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        "${benches.size} boards",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            benches.joinToString(" · ") { it.name },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    if (!isCurrent && projects.size > 1) {
+                        Text(
+                            "Delete",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.clickable { vm.deleteProject(p.id) }
+                        )
+                    }
+                }
+            } else {
+                val boardDef = remember(p.boardId) { boardById(p.boardId) }
+                val pcbColor = remember(p.boardId) { Color(boardAppearance(boardDef).fill) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            RoundedCornerShape(8.dp)
+                        )
+                        .border(
+                            width = if (isCurrent) 1.dp else 0.dp,
+                            color = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else Color.Transparent,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .clickable { vm.openProject(p.id) }
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .background(pcbColor, RoundedCornerShape(3.dp))
+                            .border(1.dp, Color(0x886B6257), RoundedCornerShape(3.dp))
                     )
-                    .clickable { vm.openProject(p.id) }
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    p.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (p.id == current.id) FontWeight.SemiBold else FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (p.id != current.id && projects.size > 1) {
-                    Text(
-                        "Delete",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.clickable { vm.deleteProject(p.id) }
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            p.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            boardDef.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!isCurrent && projects.size > 1) {
+                        Text(
+                            "Delete",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.clickable { vm.deleteProject(p.id) }
+                        )
+                    }
                 }
             }
         }
@@ -1168,6 +1437,8 @@ fun ProjectMenuPanel(
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = onRename, modifier = Modifier.fillMaxWidth()) { Text("Rename current project") }
         Spacer(Modifier.height(12.dp))
+        BoardsSection(vm)
+        LinksSection(vm)
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Spacer(Modifier.height(8.dp))
         Text("Bench packs", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
@@ -1239,5 +1510,584 @@ fun ProjectMenuPanel(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun FlagshipArmGlyph(primary: Color, accent: Color, ink: Color) {
+    Canvas(modifier = Modifier.size(28.dp)) {
+        val w = size.width
+        val h = size.height
+        // Ground base block
+        drawLine(ink.copy(alpha = 0.7f), Offset(w * 0.16f, h * 0.86f), Offset(w * 0.62f, h * 0.86f), strokeWidth = 3.2f, cap = StrokeCap.Round)
+        val base = Offset(w * 0.36f, h * 0.80f)
+        val elbow = Offset(w * 0.28f, h * 0.42f)
+        val wrist = Offset(w * 0.66f, h * 0.28f)
+        val head = Offset(w * 0.82f, h * 0.36f)
+        // Tapered arm segments
+        drawLine(primary, base, elbow, strokeWidth = 4.2f, cap = StrokeCap.Round)
+        drawLine(primary, elbow, wrist, strokeWidth = 3.4f, cap = StrokeCap.Round)
+        drawLine(primary, wrist, head, strokeWidth = 2.6f, cap = StrokeCap.Round)
+        // Joint pins
+        for (p in listOf(base, elbow, wrist)) {
+            drawCircle(Color.White, 2.3f, p)
+            drawCircle(primary, 2.3f, p, style = Stroke(1.3f))
+        }
+        // Sensor head + eye dot
+        drawCircle(ink, 4.2f, head)
+        drawCircle(accent, 1.9f, head)
+    }
+}
+
+@Composable
+private fun FlashStepBadge(number: Int, completed: Boolean, active: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val bg = when {
+        completed -> Color(0xFF2E7D32)
+        active -> colors.primary
+        else -> colors.surface
+    }
+    val fg = when {
+        completed || active -> Color.White
+        else -> colors.onSurfaceVariant
+    }
+    val borderColor = when {
+        completed -> Color(0xFF2E7D32)
+        active -> colors.primary
+        else -> colors.outline
+    }
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .background(bg, CircleShape)
+            .border(1.dp, borderColor, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = if (completed) "✓" else "$number",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = fg
+        )
+    }
+}
+
+/** "Flash to a real board": calm 4-step workbench flow — Pi connection, board nameplate, confirm + flash, result & history. */
+@Composable
+fun FlashSection(vm: AppViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val project by vm.project.collectAsState()
+    val full by vm.fullProject.collectAsState()
+    val settings by vm.flashSettingsState.collectAsState()
+    val health by vm.flashHealthLine.collectAsState()
+    val devices by vm.flashDevices.collectAsState()
+    val status by vm.flashStatus.collectAsState()
+    val log by vm.flashLog.collectAsState()
+    val busy by vm.flashBusy.collectAsState()
+    val engine by vm.activeEngine.collectAsState()
+    val mono = FontFamily.Monospace
+    val colors = MaterialTheme.colorScheme
+    var urlDraft by remember(settings.baseUrl) { mutableStateOf(settings.baseUrl) }
+    var tokenDraft by remember(settings.token) { mutableStateOf(settings.token) }
+    var arduino by remember(engine) { mutableStateOf(engine == com.jondude.esp32projectmaker.runtime.RunEngine.ARDUINO) }
+    var withFirmware by remember { mutableStateOf(false) }
+    var selectedMac by remember { mutableStateOf<String?>(null) }
+    var exportNote by remember { mutableStateOf<String?>(null) }
+    val language = if (arduino) com.jondude.esp32projectmaker.data.LANG_ARDUINO else com.jondude.esp32projectmaker.data.LANG_MICROPYTHON
+    val selected = devices.firstOrNull { it.mac == selectedMac }
+
+    LaunchedEffect(Unit) { vm.refreshFlashHealth() }
+
+    val piReady = health.startsWith("flashd", ignoreCase = true)
+    val boardFound = devices.isNotEmpty()
+    val boardReady = selected != null
+    val hasResult = log.isNotBlank() || full.flashRecords.isNotEmpty()
+
+    Spacer(Modifier.height(10.dp))
+    Text("Flash to a real board", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+    Spacer(Modifier.height(2.dp))
+    Text(
+        "Sends this bench's code to a board plugged into the bench Pi. Flashing targets the board you're viewing.",
+        style = MaterialTheme.typography.labelSmall,
+        color = colors.onSurfaceVariant
+    )
+    Spacer(Modifier.height(10.dp))
+
+    // Calm 4-step progress strip
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceVariant, RoundedCornerShape(10.dp))
+            .border(1.dp, colors.outline, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val steps = listOf(
+            Triple(1, "Pi", piReady to !piReady),
+            Triple(2, "Board", boardReady to (piReady && !boardReady)),
+            Triple(3, "Flash", (hasResult && !busy) to (boardReady && !hasResult)),
+            Triple(4, "Result", (hasResult && !busy) to busy)
+        )
+        for ((num, label, statePair) in steps) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                FlashStepBadge(number = num, completed = statePair.first, active = statePair.second)
+                Text(
+                    label,
+                    fontSize = 11.sp,
+                    fontWeight = if (statePair.second || statePair.first) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (statePair.second || statePair.first) colors.onSurface else colors.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    // ------------------------------------------------------------ Step 1: Pi connection
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceVariant.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+            .border(1.dp, colors.outline, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FlashStepBadge(number = 1, completed = piReady, active = !piReady)
+            Text("Pi connection", style = MaterialTheme.typography.titleSmall, color = colors.onSurface, modifier = Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .background(if (piReady) Color(0xFF2E7D32) else Color(0xFF8D6E63), CircleShape)
+                )
+                Text(
+                    if (piReady) "Connected" else "Waiting",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (piReady) Color(0xFF2E7D32) else colors.onSurfaceVariant
+                )
+            }
+        }
+        OutlinedTextField(
+            value = urlDraft, onValueChange = { urlDraft = it },
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+            textStyle = TextStyle(fontFamily = mono, fontSize = 12.sp),
+            label = { Text("Pi address", fontSize = 11.sp) }
+        )
+        OutlinedTextField(
+            value = tokenDraft, onValueChange = { tokenDraft = it },
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            textStyle = TextStyle(fontFamily = mono, fontSize = 12.sp),
+            label = { Text("Token", fontSize = 11.sp) }
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { vm.saveFlashSettings(urlDraft, tokenDraft) }) { Text("Save") }
+            Text(
+                health,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (piReady) Color(0xFF2E7D32) else colors.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    // ------------------------------------------------------------ Step 2: Board found (nameplates)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceVariant.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+            .border(1.dp, colors.outline, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FlashStepBadge(number = 2, completed = boardReady, active = piReady && !boardReady)
+            Text("Board found", style = MaterialTheme.typography.titleSmall, color = colors.onSurface, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { vm.detectBoards() }, enabled = !busy) {
+                Text("Detect boards", fontSize = 12.sp)
+            }
+        }
+        if (devices.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surface, RoundedCornerShape(8.dp))
+                    .border(1.dp, colors.outline.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                    .padding(10.dp)
+            ) {
+                Text(
+                    if (status.isBlank()) "No boards found — plug a board into the Pi and tap Detect boards." else status,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant
+                )
+            }
+        } else {
+            for (d in devices) {
+                val isSelected = d.mac == selectedMac
+                val plateShape = RoundedCornerShape(9.dp)
+                // Industrial board identity nameplate: chip, MAC, port, flash size
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(plateShape)
+                        .background(
+                            if (isSelected) colors.primary.copy(alpha = 0.13f) else colors.surface,
+                            plateShape
+                        )
+                        .border(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) colors.primary else colors.outline,
+                            shape = plateShape
+                        )
+                        .clickable { selectedMac = d.mac }
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(8.dp)
+                                    .background(if (isSelected) colors.primary else colors.outline, CircleShape)
+                            )
+                            Text(
+                                d.chip.ifBlank { "ESP32 board" },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.onSurface
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (d.flashSize.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(colors.surfaceVariant, RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        d.flashSize,
+                                        fontFamily = mono,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (isSelected) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(colors.primary, RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Selected", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colors.onPrimary)
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.55f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("MAC", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant)
+                            Text(d.mac, fontFamily = mono, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                        }
+                        Column {
+                            Text("PORT", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant)
+                            Text(d.port, fontFamily = mono, fontSize = 11.sp, color = colors.onSurface)
+                        }
+                    }
+                }
+            }
+            if (status.isNotBlank()) {
+                Text(status, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    // ------------------------------------------------------------ Step 3: Confirm + flash
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceVariant.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+            .border(1.dp, colors.outline, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FlashStepBadge(number = 3, completed = hasResult && !busy, active = boardReady && !busy)
+            Text("Confirm & flash", style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+        }
+        // Calm warm segmented language picker
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surface, RoundedCornerShape(9.dp))
+                .border(1.dp, colors.outline, RoundedCornerShape(9.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (!arduino) colors.primary else Color.Transparent)
+                    .clickable { arduino = false }
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "MicroPython",
+                    fontSize = 12.sp,
+                    fontWeight = if (!arduino) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (!arduino) colors.onPrimary else colors.onSurfaceVariant
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (arduino) colors.primary else Color.Transparent)
+                    .clickable { arduino = true }
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Arduino",
+                    fontSize = 12.sp,
+                    fontWeight = if (arduino) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (arduino) colors.onPrimary else colors.onSurfaceVariant
+                )
+            }
+        }
+        if (!arduino) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(checked = withFirmware, onCheckedChange = { withFirmware = it })
+                Text("Flash firmware too", style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
+            }
+        } else {
+            Text(
+                "Arduino sketches compile on the home stack first (BenchSensors is simulator-only and is refused there).",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant
+            )
+        }
+        if (selected != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surface, RoundedCornerShape(8.dp))
+                    .border(1.dp, colors.primary.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Target: ${selected.chip} (${selected.mac})",
+                        fontFamily = mono,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    )
+                    Text(
+                        "Bench: ${project.name} · ${if (arduino) "Arduino sketch" else if (withFirmware) "MicroPython + firmware" else "MicroPython files"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        Button(
+            onClick = { selected?.let { vm.flashToBoard(it, language, withFirmware) } },
+            enabled = selected != null && !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            if (busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(15.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.onPrimary
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Flashing…")
+            } else {
+                Text(if (selected != null) "Flash to ${selected.mac}" else "Select a board above to flash")
+            }
+        }
+        OutlinedButton(
+            onClick = {
+                val err = shareFlashPackage(context, project.name, vm.exportFlashPackage(language))
+                exportNote = err ?: "Exported the flash package."
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Export flash package") }
+        exportNote?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) }
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    // ------------------------------------------------------------ Step 4: Result (job log + tidy history)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceVariant.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+            .border(1.dp, colors.outline, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FlashStepBadge(number = 4, completed = hasResult && !busy, active = busy)
+            Text("Result & history", style = MaterialTheme.typography.titleSmall, color = colors.onSurface, modifier = Modifier.weight(1f))
+            if (busy) {
+                Text("Running…", style = MaterialTheme.typography.labelSmall, color = colors.primary)
+            }
+        }
+        if (log.isNotBlank()) {
+            val scroll = rememberScrollState()
+            LaunchedEffect(log.length) { scroll.scrollTo(scroll.maxValue) }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(EditorSurface)
+                    .border(1.dp, EditorBorder, RoundedCornerShape(10.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF24211D))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("JOB LOG", fontFamily = mono, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = EditorPlaceholder)
+                    if (busy) {
+                        Text("LIVE", fontFamily = mono, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF69F0AE))
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(155.dp)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        log,
+                        color = EditorText,
+                        fontFamily = mono,
+                        fontSize = 11.sp,
+                        modifier = Modifier.verticalScroll(scroll)
+                    )
+                }
+            }
+        } else {
+            Text(
+                "Job output from flashd will stream here once you start a flash.",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant
+            )
+        }
+        if (full.flashRecords.isNotEmpty()) {
+            HorizontalDivider(color = colors.outline.copy(alpha = 0.7f))
+            Text("Flash history", style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
+            val fmt = remember { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US) }
+            for (r in full.flashRecords.asReversed()) {
+                val resLower = r.result.lowercase()
+                val (pillBg, pillFg) = when {
+                    resLower.contains("ok") || resLower.contains("pass") || resLower.contains("done") || resLower.contains("verif") ->
+                        Color(0xFFE8F5E9) to Color(0xFF1B5E20)
+                    resLower.contains("export") ->
+                        colors.secondary.copy(alpha = 0.16f) to colors.secondary
+                    else ->
+                        Color(0xFFFFEBEE) to colors.error
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.surface, RoundedCornerShape(8.dp))
+                        .border(1.dp, colors.outline.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            fmt.format(java.util.Date(r.flashedAtEpochMs)),
+                            fontFamily = mono,
+                            fontSize = 10.5.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                        Box(
+                            modifier = Modifier
+                                .background(pillBg, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(r.result, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = pillFg)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${r.benchId} · ${r.boardMac.ifBlank { "no board" }}",
+                            fontFamily = mono,
+                            fontSize = 10.5.sp,
+                            color = colors.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (r.packageHash.isNotBlank()) {
+                            Text(
+                                r.packageHash.take(8),
+                                fontFamily = mono,
+                                fontSize = 10.sp,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

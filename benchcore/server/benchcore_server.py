@@ -4,7 +4,7 @@ pipe to a WebSocket client. Stdlib only (own minimal HTTP + RFC 6455 server) so 
 import asyncio, base64, hashlib, json, os, re, resource, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get("BENCHCORE_PORT", "8650"))
 CACHE = Path(os.environ.get("BENCHCORE_CACHE", "/tmp/benchcore-cache"))

@@ -46,6 +46,15 @@ data class ValueResponse(
         fun ofBytes(id: Int, bytes: ByteArray): ValueResponse =
             ValueResponse(id = id, value = JsonArray(bytes.map { JsonPrimitive(it.toInt() and 0xFF) }))
 
+        fun ofPresence(id: Int, present: Boolean, distanceCm: Double): ValueResponse =
+            ValueResponse(
+                id = id,
+                value = buildJsonObject {
+                    put("present", if (present) 1 else 0)
+                    put("distanceCm", distanceCm)
+                }
+            )
+
         fun ofDht(id: Int, temp: Double, hum: Double): ValueResponse =
             ValueResponse(
                 id = id,
@@ -155,6 +164,13 @@ data class NeoPixelEvent(
     val colors: List<List<Int>>
 ) : BenchMessage
 
+@Serializable
+@SerialName("servoPulse")
+data class ServoPulseEvent(
+    val gpio: Int,
+    val pulseUs: Int
+) : BenchMessage
+
 // ------------------------------------------------------------------ Server -> Client (Synchronous requests)
 
 @Serializable
@@ -182,6 +198,21 @@ data class I2cReadRequest(
 @Serializable
 @SerialName("dhtRead")
 data class DhtReadRequest(
+    val id: Int,
+    val gpio: Int
+) : BenchMessage
+
+@Serializable
+@SerialName("presenceRead")
+data class PresenceReadRequest(
+    val id: Int,
+    val tx: Int,
+    val rx: Int
+) : BenchMessage
+
+@Serializable
+@SerialName("micRead")
+data class MicReadRequest(
     val id: Int,
     val gpio: Int
 ) : BenchMessage

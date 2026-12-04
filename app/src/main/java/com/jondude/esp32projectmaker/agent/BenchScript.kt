@@ -147,6 +147,18 @@ fun formatBenchSnapshot(
 
     val text = buildString {
         appendLine("The bench right now:")
+        if (snapshot.benches.size >= 2) {
+            appendLine("This project has ${snapshot.benches.size} boards. Edits and run target the ACTIVE board (marked *):")
+            for (b in snapshot.benches) {
+                val mark = if (b.benchId == snapshot.activeBenchId) "*" else "-"
+                appendLine("$mark ${b.benchId}: ${b.name} (${b.boardId}), ${b.partCount} parts, ${b.wireCount} wires")
+                if (b.benchId != snapshot.activeBenchId) {
+                    b.parts.forEach { appendLine("    part ${it.partId} as ${it.instanceId}") }
+                    b.wires.forEach { appendLine("    wire ${it.from} -> ${it.to}") }
+                }
+            }
+            appendLine("Active board details:")
+        }
         appendLine("Board: ${snapshot.boardId} (${snapshot.boardName})")
         if (snapshot.parts.isEmpty()) {
             appendLine("Parts: none")

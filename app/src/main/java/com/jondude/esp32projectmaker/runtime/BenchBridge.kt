@@ -32,5 +32,9 @@ object BenchBridge {
     @JvmStatic fun uartAny(id: Int): Int = b().uartAny(id)
     @JvmStatic fun dhtRead(pin: Int): DoubleArray = b().readDht(pin).let { doubleArrayOf(it.first, it.second) }
     @JvmStatic fun sonarCm(trig: Int, echo: Int): Double = b().measureDistanceCm(trig, echo)
+    @JvmStatic fun ld2410Read(tx: Int, rx: Int): DoubleArray =
+        b().ld2410Read(tx, rx).let { doubleArrayOf(if (it.first) 1.0 else 0.0, it.second) }
+    @JvmStatic fun micLevel(pin: Int): Int = b().micLevel(pin)
+    @JvmStatic fun servoPulse(pin: Int, us: Int) = b().setServoPulse(pin, us)
     @JvmStatic fun printLine(line: String) { bus?.print(line) }
 }
